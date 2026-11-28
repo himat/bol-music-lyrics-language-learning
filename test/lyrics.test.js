@@ -42,18 +42,41 @@ test('album fallback rejects unrelated albums, versions, missing duration and em
   await assert.rejects(fetchLyrics(iAmInLoveTrack), /No lyrics found/);
 });
 
-test('does not relax artist matching when a match already exists or album identity is absent', async (t) => {
+test('does not relax artist matching when a timed match exists or album identity is absent', async (t) => {
   let count = 0;
   t.mock.method(globalThis, 'fetch', async (url) => {
     count++;
     return url.includes('/get?') ? { ok: false, status: 404 }
-      : { ok: true, json: async () => [{ id: 1, duration: 285, plainLyrics: 'existing match' }] };
+      : { ok: true, json: async () => [{ id: 1, duration: 285, syncedLyrics: '[00:01.00] existing match' }] };
   });
   assert.equal((await fetchLyrics(iAmInLoveTrack)).id, 1);
   assert.equal(count, 2);
   t.mock.method(globalThis, 'fetch', async (url) => url.includes('/get?')
     ? { ok: false, status: 404 } : { ok: true, json: async () => [] });
   await assert.rejects(fetchLyrics({ ...iAmInLoveTrack, album: '' }), /No lyrics found/);
+});
+
+test('Pee Loon Remix upgrades Pritam plain lyrics to the duration-matched Mohit Chauhan timed version', async (t) => {
+  const track = { title: 'Pee Loon (Remix)', artist: 'Pritam', album: 'Once Upon A Time In Mumbaai', durationMs: 247000 };
+  const plain = { id: 38396517, trackName: track.title, artistName: 'Pritam', albumName: track.album, duration: 248, plainLyrics: 'original fixture' };
+  const timed = { ...plain, id: 23440199, artistName: 'Mohit Chauhan', duration: 247, syncedLyrics: '[00:24.00] original fixture' };
+  t.mock.method(globalThis, 'fetch', async (url) => ({ ok: true, json: async () => url.includes('/get?') ? plain : url.includes('album_name=') ? [plain, timed] : [plain] }));
+  const result = await fetchLyrics(track);
+  assert.equal(result.id, 23440199);
+  assert.equal(result.synced, true);
+  assert.equal(result.lines[0].timeMs, 24000);
+});
+
+test('retains available plain lyrics when the album timing search fails or has no safe match', async (t) => {
+  const plain = { id: 1, duration: 285, plainLyrics: 'original fixture' };
+  for (const fail of [false, true]) {
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      if (url.includes('/get?')) return { ok: true, json: async () => plain };
+      if (url.includes('album_name=') && fail) throw new Error('offline');
+      return { ok: true, json: async () => url.includes('album_name=') ? [] : [plain] };
+    });
+    assert.equal((await fetchLyrics(iAmInLoveTrack)).id, 1);
+  }
 });
 
 // LRCLIB record 36074487, Tum Jo Aaye (Reprise): each original is followed

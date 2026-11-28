@@ -78,9 +78,15 @@ async function fetchLyrics(track, targetLanguage = 'Hindi') {
   let preferred = chooseBestLyrics(exact, results, track.durationMs, targetLanguage);
   // Soundtracks may credit the composer in Spotify and the singer in LRCLIB.
   // Only relax the artist when album, title and recording length corroborate it.
-  if (!preferred && track.album && track.durationMs > 1000) {
+  if (!preferred?.syncedLyrics && track.album && track.durationMs > 1000) {
     const albumSearch = new URLSearchParams({ track_name: track.title, album_name: track.album });
-    const albumResults = await request(`${BASE_URL}/search?${albumSearch}`);
+    let albumResults;
+    try {
+      albumResults = await request(`${BASE_URL}/search?${albumSearch}`);
+    } catch (error) {
+      if (preferred) return normalize(preferred);
+      throw error;
+    }
     const identity = (value) => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const matches = (Array.isArray(albumResults) ? albumResults : []).filter((record) =>
       identity(record.trackName) === identity(track.title)
@@ -93,7 +99,8 @@ async function fetchLyrics(track, targetLanguage = 'Hindi') {
     // exact-length original; tolerate subsecond metadata rounding only.
     const closestDistance = Math.min(...matches.map((record) => Math.abs(Number(record.duration) * 1000 - track.durationMs)));
     const closest = matches.filter((record) => Math.abs(Number(record.duration) * 1000 - track.durationMs) <= closestDistance + 500);
-    preferred = chooseBestLyrics(null, closest, track.durationMs, targetLanguage);
+    const alternative = chooseBestLyrics(null, closest, track.durationMs, targetLanguage);
+    if (!preferred || alternative?.syncedLyrics) preferred = alternative || preferred;
   }
   if (!preferred) {
     const error = new Error('No lyrics found for this track.');
