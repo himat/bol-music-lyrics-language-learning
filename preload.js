@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('bol', {
+  onFindLyrics: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('lyrics:find', handler);
+    return () => ipcRenderer.removeListener('lyrics:find', handler);
+  },
   spotifyState: () => ipcRenderer.invoke('spotify:state'),
   spotifyControl: (action) => ipcRenderer.invoke('spotify:control', action),
   spotifySeek: (positionMs, shouldPlay) => ipcRenderer.invoke('spotify:seek', positionMs, shouldPlay),

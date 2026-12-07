@@ -25,6 +25,30 @@ const state = {
 let spotifyPollTimer = null;
 let tickTimer = null;
 let coachHoverExitTimer = null;
+const lyricSearch = new LyricsSearch({
+  pane: elements.lyricsScroll,
+  ...Object.fromEntries(Object.entries({ bar: 'lyricsFindBar', input: 'lyricsFindInput', count: 'lyricsFindCount', previous: 'lyricsFindPrevious', next: 'lyricsFindNext', close: 'lyricsFindClose' }).map(([key, id]) => [key, document.getElementById(id)])),
+  getLine(index) {
+    const line = state.lyrics.lines.find((item) => item.index === index);
+    if (!line) return null;
+    const analysis = analysisFor(index);
+    return { original: line.text, translation: translationFor(index), nativeScript: analysis?.nativeScript || '', romanization: analysis?.romanization || '' };
+  },
+  onNavigate() {
+    state.userBrowsing = true;
+    state.programmaticScroll = true;
+    setTimeout(() => { state.programmaticScroll = false; updateCurrentLineDockVisibility(); }, 100);
+  },
+  onClose() {
+    clearTimeout(state.browseTimer);
+    state.browseTimer = setTimeout(() => { state.userBrowsing = false; }, 12000);
+  },
+});
+function openLyricSearch() {
+  if (elements.settingsDialog.open || elements.flashcardsDialog.open) return;
+  lyricSearch.show();
+}
+window.bol.onFindLyrics(openLyricSearch);
 
 function trackKey(track) { return `${track.title}::${track.artist}::${track.durationMs}`; }
 const chatStorageKey = 'bol:lyric-chats:v1';
@@ -748,6 +772,7 @@ function renderLyrics() {
   }
   updateRows();
   renderCurrentLineDock();
+  lyricSearch.refresh();
   if (!state.analysis && !state.isAnalyzing && state.coachMode === 'coach') {
     elements.coachBody.innerHTML = analysisUnavailableHTML('get English translations and daily-speech guidance');
   } else if (state.coachMode === 'chat') {
@@ -1115,6 +1140,7 @@ async function loadTrack(track) {
   state.positionBase = track.positionMs;
   state.positionObservedAt = track.observedAt || Date.now();
   state.lyrics = { synced: false, lines: [] };
+  lyricSearch.refresh();
   state.translations = new Map();
   state.translationRequestId = '';
   state.analysis = null;
@@ -1178,6 +1204,7 @@ function applyTranslationLines(lines) {
     if (translation) translation.textContent = line.translation;
   }
   renderCurrentLineDock();
+  lyricSearch.refresh();
 }
 
 window.bol.onTranslationProgress(({ requestId, lines }) => {
@@ -1198,6 +1225,7 @@ window.bol.onAnalysisProgress(({ requestId, lines, completed, total }) => {
     elements.lyricsScroll.scrollTop = scrollTop;
     selectCoachLine(selectedIndex, false);
   }
+  lyricSearch.refresh();
 });
 
 async function analyzeCurrentSong(automatic = false) {
@@ -1385,7 +1413,7 @@ function tick() {
     state.activeIndex = next;
     updateRows();
     const row = elements.lyricsScroll.querySelector(`[data-index="${next}"]`);
-    if (row && state.hoveredIndex === null && !state.userBrowsing) {
+    if (row && state.hoveredIndex === null && !state.userBrowsing && !lyricSearch.open) {
       scrollToActive();
     }
     renderCurrentLineDock();
@@ -1468,6 +1496,21 @@ elements.lyricsScroll.addEventListener('scroll', () => {
 }, { passive: true });
 new ResizeObserver(updateCurrentLineDockVisibility).observe(elements.lyricsScroll);
 document.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    openLyricSearch();
+    return;
+  }
+  if (lyricSearch.open && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'g') {
+    event.preventDefault();
+    lyricSearch.move(event.shiftKey ? -1 : 1);
+    return;
+  }
+  if (event.key === 'Escape' && lyricSearch.open) {
+    event.preventDefault();
+    lyricSearch.close();
+    return;
+  }
   if (event.key === 'Escape' && elements.historyPopover.matches(':popover-open')) {
     event.preventDefault();
     elements.historyPopover.hidePopover();

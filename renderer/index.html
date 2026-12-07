@@ -83,6 +83,13 @@
 
       <section class="workspace">
         <div class="lyrics-panel">
+          <div class="lyrics-find" id="lyricsFindBar" role="search" aria-label="Find in lyrics" hidden>
+            <input id="lyricsFindInput" type="search" aria-label="Search lyrics, English, or romanization" placeholder="Find lyrics, English, or romanization…" autocomplete="off" spellcheck="false" />
+            <span id="lyricsFindCount" role="status" aria-live="polite"></span>
+            <button id="lyricsFindPrevious" aria-label="Previous matching line" title="Previous · Shift+Enter">↑</button>
+            <button id="lyricsFindNext" aria-label="Next matching line" title="Next · Enter">↓</button>
+            <button id="lyricsFindClose" aria-label="Close lyric search" title="Close · Esc">×</button>
+          </div>
           <div class="column-headings">
             <span>LYRICS</span><span class="english-heading">ENGLISH <small id="translationStatus" hidden>Translating…</small></span>
           </div>
@@ -175,6 +182,7 @@
         </div>
       </form>
     </dialog>
+    <script src="lyrics-search.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

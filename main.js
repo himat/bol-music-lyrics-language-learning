@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, shell, Menu, MenuItem } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { getSpotifyState, controlSpotify, seekSpotify, playSpotifyTrack } = require('./src/spotify');
@@ -24,7 +24,7 @@ function recordAnalysisTiming(requestId, stage, startedAt, counts = {}) {
 app.setName('Bol');
 
 function installApplicationMenu() {
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  const menu = Menu.buildFromTemplate([
     {
       label: 'Bol',
       submenu: [
@@ -40,11 +40,14 @@ function installApplicationMenu() {
       ],
     },
     { role: 'fileMenu' },
-    { role: 'editMenu' },
+    { role: 'editMenu', id: 'edit' },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
     { role: 'help' },
-  ]));
+  ]);
+  menu.getMenuItemById('edit').submenu.append(new MenuItem({ type: 'separator' }));
+  menu.getMenuItemById('edit').submenu.append(new MenuItem({ label: 'Find in Lyrics…', accelerator: 'CmdOrCtrl+F', click: () => mainWindow?.webContents.send('lyrics:find') }));
+  Menu.setApplicationMenu(menu);
 }
 
 function configPath() {

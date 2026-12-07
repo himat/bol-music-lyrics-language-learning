@@ -1,16 +1,20 @@
 # Bol
 
-Bol is a macOS desktop app for learning natural, everyday language from songs playing in Spotify.
+Bol shows the lyrics of the song playing in Spotify alongside line-by-line English translations. Follow along as you listen, hover over words for pronunciation and meaning, and learn how to use the language in everyday conversation. Built for macOS.
 
-## What works
+## Features
 
 - Reads the current song and live playback position from the Spotify desktop app (no Spotify developer account needed).
 - Controls Spotify playback, including repeat off, repeat playlist/album, and repeat-one while Bol is open.
 - Fetches synchronized lyrics from LRCLIB and follows the playing line.
 - Shows line-by-line English translations and word-level romanization/meaning hovers.
-- Clicks any synchronized lyric to play Spotify from that timestamp, including when paused.
-- Uses OpenAI Structured Outputs to label phrases as common, casual, formal, poetic, uncommon, or unclear and suggests a daily-speech alternative.
-- Caches completed song analysis on the Mac, keyed by track, lyrics, target language, model, and analysis version, so repeat songs do not make another LLM call.
+- Searches the current song with **⌘F**: original lyrics, English translations, and available romanization. Search ignores case and Latin accents (`a` matches `ā`). Matching romanization appears under the original line. **Enter / Shift+Enter** or **⌘G / ⇧⌘G** moves between matching lines; **Esc** closes search. Live auto-scrolling pauses while search is open.
+- Saves words and phrases to a vocabulary collection with flashcard reviews.
+- Lets you ask follow-up questions about a lyric, with surrounding lines as context.
+- Keeps a recently played menu so you can return to songs in Spotify.
+- Lets you click a synchronized lyric to play Spotify from that timestamp, including when paused.
+- Explains whether a phrase sounds natural in everyday speech or is poetic, formal, or uncommon, and suggests a conversational alternative.
+- Saves translations and language guidance locally so you can revisit analyzed songs without generating the same results again.
 
 ## Download the Mac app
 
@@ -31,4 +35,4 @@ Build the app with `npm run build`. The result is written under `dist/` on Apple
 
 Spotify is used as the timing source rather than recording system audio. This is more accurate, works while muted, and avoids Screen Recording permission. Lyrics availability depends on LRCLIB. Bol does not scrape Spotify lyrics.
 
-OpenAI calls are made only when a song analysis is not already cached for the current track, lyrics, target language, model, and analysis version. The app sends the retrieved lyric lines, song title, and artist; it requests no API-side storage.
+Bol sends lyric text and song details to OpenAI to generate translations and language guidance. When you ask a question, it also sends your question, the relevant conversation, and nearby lyrics. Cached translations and guidance, saved vocabulary, recent songs, and chat history are stored on your Mac. Cached song results are reused when the lyrics and settings match. New questions and vocabulary generation can still make API calls.
