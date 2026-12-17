@@ -20,6 +20,7 @@ const state = {
   flashcardGenerationKeys: new Set(), flashcardGlossAttemptedKeys: new Set(), studyRatingInFlight: false,
   coachMode: 'coach', coachIndex: -1, coachPinned: false,
   chats: {}, chatSending: false, chatError: '',
+  vocabularyChats: {}, vocabularyChatOpen: false, vocabularyChatRequests: new Map(),
   recentTracks: [], historyPlaying: false,
 };
 let spotifyPollTimer = null;
@@ -467,6 +468,7 @@ function ensureExampleGlosses(card) {
 }
 
 function renderFlashcardDetail(card) {
+  if (card && state.vocabularyChatOpen) { renderVocabularyChat(card); return; }
   if (!card) {
     elements.flashcardDetail.innerHTML = flashcardEmptyHTML();
     return;
@@ -476,14 +478,78 @@ function renderFlashcardDetail(card) {
   const glossStatus = examplesNeedGlosses(card) ? '<span class="example-gloss-status">Adding hover meanings to each word…</span>' : '';
   const itemLabel = card.kind === 'phrase' ? 'phrase' : 'word';
   elements.flashcardDetail.innerHTML = `<div class="flashcard-detail-header"><div><small class="vocabulary-kind">${itemLabel}</small><h3>${escapeHTML(card.nativeScript || card.word)}</h3><p class="flashcard-romanization">${escapeHTML(lowercaseRomanization(card.romanization))}</p><p class="flashcard-meaning">${escapeHTML(card.meaning)}</p></div><button class="delete-card-button" data-delete-card="${escapeHTML(card.id)}">Remove ${itemLabel}</button></div>
+    <button class="vocabulary-ask-button" type="button">✦ Ask about this ${itemLabel}</button>
     <div class="flashcard-section"><small>WHERE YOU HEARD IT</small>${contexts || '<div class="context-card"><p>No source phrase saved.</p></div>'}</div>
     <div class="flashcard-section"><small>EVERYDAY CONVERSATION</small>${glossStatus}${examples || `<button class="retry-examples" data-retry-card="${escapeHTML(card.id)}">Generate daily examples</button>`}</div>`;
   elements.flashcardDetail.querySelector('[data-delete-card]')?.addEventListener('click', () => removeFlashcard(card.id));
+  elements.flashcardDetail.querySelector('.vocabulary-ask-button').addEventListener('click', () => {
+    state.vocabularyChatOpen = true;
+    renderVocabularyChat(card, true);
+  });
   elements.flashcardDetail.querySelector('[data-retry-card]')?.addEventListener('click', (event) => retryFlashcardExamples(card, event.currentTarget));
   for (const button of elements.flashcardDetail.querySelectorAll('[data-source-index]')) {
     button.addEventListener('click', () => goToSavedSource(card.contexts[Number(button.dataset.sourceIndex)]));
   }
   ensureExampleGlosses(card);
+}
+
+const vocabularyChatStorageKey = 'bol:vocabulary-chats:v1';
+function vocabularyChat(card) {
+  return state.vocabularyChats[card.id] ||= { messages: [], draft: '', updatedAt: Date.now() };
+}
+function saveVocabularyChats() {
+  const chats = Object.entries(state.vocabularyChats).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 100);
+  try { localStorage.setItem(vocabularyChatStorageKey, JSON.stringify(Object.fromEntries(chats))); } catch { /* Keep this session's conversation if storage is full. */ }
+}
+function renderVocabularyChat(card, focusInput = false) {
+  const wasFocused = document.activeElement?.id === 'vocabularyChatInput';
+  const chat = vocabularyChat(card);
+  const request = state.vocabularyChatRequests.get(card.id);
+  const messages = chat.messages.map((message) => `<div class="chat-message ${message.role}">${chatMessageHTML(message.content)}${chatLanguageBlocksHTML(message.languageBlocks)}</div>`).join('');
+  const empty = `<div class="chat-empty"><strong>Ask about this ${card.kind === 'phrase' ? 'phrase' : 'word'}</strong><span>Explore meanings, pronunciation, grammar, or everyday usage.</span><div class="chat-prompts"><button class="chat-prompt" type="button">What are its different meanings?</button><button class="chat-prompt" type="button">How do I use it in everyday conversation?</button><button class="chat-prompt" type="button">Explain its grammar and related forms</button></div></div>`;
+  elements.flashcardDetail.innerHTML = `<div class="vocabulary-chat-shell">
+    <header class="vocabulary-chat-heading"><button type="button" class="vocabulary-back-button">← Word details</button><h3>${escapeHTML(card.nativeScript || card.word)}</h3><p>${escapeHTML(lowercaseRomanization(card.romanization))} · ${escapeHTML(card.meaning)}</p></header>
+    <div class="chat-messages" role="log" aria-label="Conversation about this vocabulary item">${messages || empty}${request?.sending ? '<div class="chat-message assistant chat-thinking" aria-label="Thinking"><i></i><i></i><i></i></div>' : ''}${request?.error ? `<p class="chat-error" role="alert">${escapeHTML(request.error)}</p>` : ''}</div>
+    <form class="chat-composer"><textarea id="vocabularyChatInput" rows="2" aria-label="Ask about this word or phrase" placeholder="Ask about meaning, grammar, examples…">${escapeHTML(chat.draft)}</textarea><button class="chat-send" type="submit" aria-label="Send vocabulary question" ${request?.sending ? 'disabled' : ''}>↑</button></form>
+    <small class="vocabulary-chat-note">Conversation saved on this Mac</small>
+  </div>`;
+  const list = elements.flashcardDetail.querySelector('.chat-messages');
+  list.scrollTop = list.scrollHeight;
+  const input = elements.flashcardDetail.querySelector('textarea');
+  input.addEventListener('input', () => { chat.draft = input.value; chat.updatedAt = Date.now(); saveVocabularyChats(); });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); input.form.requestSubmit(); }
+  });
+  elements.flashcardDetail.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); sendVocabularyQuestion(card, input.value); });
+  elements.flashcardDetail.querySelector('.vocabulary-back-button').addEventListener('click', () => { state.vocabularyChatOpen = false; renderFlashcardDetail(card); });
+  elements.flashcardDetail.querySelectorAll('.chat-prompt').forEach((button) => button.addEventListener('click', () => sendVocabularyQuestion(card, button.textContent)));
+  if (focusInput || wasFocused) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+}
+async function sendVocabularyQuestion(card, rawQuestion) {
+  const question = String(rawQuestion || '').trim();
+  if (!question || state.vocabularyChatRequests.get(card.id)?.sending) return;
+  const chat = vocabularyChat(card);
+  const history = chat.messages.slice(-8).map((message) => ({ role: message.role, content: chatHistoryContent(message) }));
+  chat.messages.push({ role: 'user', content: question, createdAt: Date.now() });
+  chat.messages = chat.messages.slice(-40);
+  chat.draft = '';
+  chat.updatedAt = Date.now();
+  const request = { sending: true, error: '' };
+  state.vocabularyChatRequests.set(card.id, request);
+  saveVocabularyChats();
+  renderVocabularyChat(card);
+  try {
+    const result = await window.bol.askVocabulary({ cardId: card.id, history, question });
+    chat.messages.push({ role: 'assistant', content: result.answer, languageBlocks: result.languageBlocks, createdAt: Date.now() });
+    chat.messages = chat.messages.slice(-40);
+    chat.updatedAt = Date.now();
+    saveVocabularyChats();
+  } catch (error) {
+    request.error = String(error.message || 'Could not answer that question.').replace(/^Error invoking remote method '[^']+': Error:\s*/, '');
+  } finally {
+    request.sending = false;
+    if (state.selectedFlashcardId === card.id && state.vocabularyChatOpen && elements.flashcardsDialog.open) renderVocabularyChat(card, true);
+  }
 }
 
 function sameTrack(context, track) {
@@ -1588,6 +1654,10 @@ elements.settingsForm.addEventListener('submit', async (event) => {
 
 async function init() {
   state.chats = loadChats();
+  try {
+    const saved = JSON.parse(localStorage.getItem(vocabularyChatStorageKey) || '{}');
+    state.vocabularyChats = Object.fromEntries(Object.entries(saved || {}).filter(([, chat]) => Array.isArray(chat?.messages) && typeof chat.draft === 'string'));
+  } catch { state.vocabularyChats = {}; }
   state.recentTracks = loadRecentTracks();
   renderRecentTracks();
   state.settings = await window.bol.loadSettings();

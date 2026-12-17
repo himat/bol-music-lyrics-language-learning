@@ -281,6 +281,18 @@ button { color: inherit; }
 .chat-composer textarea:focus { border-color: rgba(217,255,115,.55); box-shadow: 0 0 0 3px rgba(217,255,115,.06); }
 .chat-send { align-self: end; width: 38px; height: 38px; color: #171713; background: var(--lime); border: 0; border-radius: 10px; font-size: 16px; font-weight: 800; cursor: pointer; }
 .chat-send:disabled { opacity: .45; cursor: wait; }
+.vocabulary-ask-button { margin: 15px 0 0; padding: 9px 13px; color: var(--sky); background: rgba(143,214,255,.06); border: 1px solid rgba(143,214,255,.3); border-radius: 8px; cursor: pointer; font-size: 12px; }
+.vocabulary-ask-button:hover { background: rgba(143,214,255,.12); }
+.flashcard-detail:has(.vocabulary-chat-shell) { overflow: hidden; }
+.vocabulary-chat-shell { height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0,1fr) auto auto; gap: 12px; }
+.vocabulary-chat-heading { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.vocabulary-back-button { padding: 5px 0; color: var(--sky); background: none; border: none; cursor: pointer; font-size: 11px; }
+.vocabulary-chat-heading h3 { margin: 8px 0 4px; color: var(--ink); font-size: 26px; }
+.vocabulary-chat-heading p { margin: 0; color: var(--muted); font-size: 13px; }
+.vocabulary-chat-shell .chat-message { font-size: 13px; padding: 12px; }
+.vocabulary-chat-shell .chat-composer textarea { font-size: 13px; }
+.vocabulary-chat-shell .chat-prompts { max-width: 380px; margin-left: auto; margin-right: auto; }
+.vocabulary-chat-note { color: #77766f; font-size: 10px; text-align: center; }
 .summary-card { color: #aaa9a2; font-size: 12px; line-height: 1.55; }
 .summary-card strong { display: block; color: var(--ink); margin-bottom: 5px; font-family: Georgia, serif; font-size: 15px; }
 .analyze-button { width: 100%; padding: 11px 14px; color: #171713; background: var(--lime); border: 0; border-radius: 11px; font-size: 12px; font-weight: 600; cursor: pointer; }

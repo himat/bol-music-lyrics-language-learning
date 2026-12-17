@@ -493,7 +493,14 @@ function createCoach({ apiKey, model, targetLanguage }) {
       }
       return generated;
     },
-    async answerLyricQuestion({ track, focus, nearby, history, question }) {
+    async answerVocabularyQuestion({ card, history, question }) {
+      return this.answerLyricQuestion({
+        focus: { text: card.nativeScript || card.word, nativeScript: card.nativeScript || card.word, romanization: card.romanization || '', translation: card.meaning || '', language: card.language || targetLanguage },
+        vocabulary: { kind: card.kind || 'word', contexts: card.contexts || [], examples: card.examples || [] },
+        history, question,
+      });
+    },
+    async answerLyricQuestion({ track, focus, nearby, history, question, vocabulary }) {
       const { index: focusIndex, ...focusedLyric } = focus;
       const surroundingLyrics = (nearby || []).map(({ index, ...line }) => ({
         ...line,
@@ -506,6 +513,7 @@ function createCoach({ apiKey, model, targetLanguage }) {
         input: {
           track: { title: track?.title || '', artist: track?.artist || '' },
           focus: focusedLyric,
+          ...(vocabulary ? { vocabulary, task: 'The learner is asking about a saved word or phrase. Explain its meaning, grammar, pronunciation, related forms, or everyday usage as requested. Source lyrics and saved examples provide context, but the question may go beyond them. Do not assume a song is currently playing.' } : {}),
           nearby: surroundingLyrics,
           conversation: trimChatHistory(history),
           question: String(question || '').trim(),

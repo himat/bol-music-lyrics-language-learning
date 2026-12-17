@@ -10,6 +10,7 @@ Bol shows the lyrics of the song playing in Spotify alongside line-by-line Engli
 - Shows line-by-line English translations and word-level romanization/meaning hovers.
 - Searches the current song with **⌘F**: original lyrics, English translations, and available romanization. Search ignores case and Latin accents (`a` matches `ā`). Matching romanization appears under the original line. **Enter / Shift+Enter** or **⌘G / ⇧⌘G** moves between matching lines; **Esc** closes search. Live auto-scrolling pauses while search is open.
 - Saves words and phrases to a vocabulary collection with flashcard reviews.
+- Lets you chat about each saved word or phrase to explore its meanings, grammar, pronunciation, and examples. Each conversation is saved locally with that vocabulary item.
 - Lets you ask follow-up questions about a lyric, with surrounding lines as context.
 - Keeps a recently played menu so you can return to songs in Spotify.
 - Lets you click a synchronized lyric to play Spotify from that timestamp, including when paused.

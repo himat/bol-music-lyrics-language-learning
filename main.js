@@ -226,6 +226,13 @@ app.whenReady().then(() => {
     return createCoach({ ...settings, apiKey }).answerLyricQuestion(payload);
   });
   ipcMain.handle('flashcards:list', async () => (await readFlashcards(flashcardsPath())).cards.map(presentFlashcard));
+  ipcMain.handle('vocabulary:chat', async (_event, { cardId, history, question }) => {
+    const card = (await readFlashcards(flashcardsPath())).cards.find((item) => item.id === cardId);
+    if (!card) throw new Error('This saved word or phrase could not be found.');
+    const settings = await loadSettings();
+    const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to ask about your vocabulary.');
+    return createCoach({ ...settings, apiKey }).answerVocabularyQuestion({ card, history, question });
+  });
   ipcMain.handle('flashcards:save', (_event, payload) => serializeFlashcardWrite(async () => presentFlashcardResult(await upsertFlashcard(flashcardsPath(), payload))));
   ipcMain.handle('flashcards:examples', async (_event, payload) => {
     const settings = await loadSettings();

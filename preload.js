@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('bol', {
   },
   askCoach: (payload) => ipcRenderer.invoke('coach:chat', payload),
   listFlashcards: () => ipcRenderer.invoke('flashcards:list'),
+  askVocabulary: (payload) => ipcRenderer.invoke('vocabulary:chat', payload),
   saveFlashcard: (payload) => ipcRenderer.invoke('flashcards:save', payload),
   generateFlashcardExamples: (payload) => ipcRenderer.invoke('flashcards:examples', payload),
   deleteFlashcard: (id) => ipcRenderer.invoke('flashcards:delete', id),

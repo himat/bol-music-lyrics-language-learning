@@ -38,6 +38,25 @@ test('lyric chat sends surrounding lyrics without internal line IDs', async () =
   } finally { global.fetch = originalFetch; }
 });
 
+test('vocabulary chat includes the saved word, examples, source context and its own conversation', async (t) => {
+  let sent;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    sent = JSON.parse(JSON.parse(options.body).input);
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ answer: 'It has several meanings.', languageBlocks: [{ label: 'Example', nativeScript: 'पक्की दोस्ती', romanization: 'pakki dosti', translation: 'strong friendship' }] }) }) };
+  });
+  const card = { word: 'पक्की', nativeScript: 'पक्की', romanization: 'pakki', meaning: 'strong', language: 'Hindi', kind: 'word', contexts: [{ text: 'पक्की यारियों में', songTitle: 'Dil Diyan Gallan' }], examples: [{ text: 'पक्की दोस्ती', romanization: 'pakki dosti', translation: 'strong friendship' }] };
+  const history = [{ role: 'user', content: 'What does it mean?' }, { role: 'assistant', content: 'Strong in this context.' }];
+  const reply = await createCoach({ apiKey: 'test' }).answerVocabularyQuestion({ card, history, question: 'What are its other meanings?' });
+  assert.equal(sent.focus.nativeScript, 'पक्की');
+  assert.equal(sent.focus.translation, 'strong');
+  assert.deepEqual(sent.vocabulary.contexts, card.contexts);
+  assert.deepEqual(sent.vocabulary.examples, card.examples);
+  assert.deepEqual(sent.conversation, history);
+  assert.equal(sent.question, 'What are its other meanings?');
+  assert.deepEqual(sent.track, { title: '', artist: '' });
+  assert.equal(reply.languageBlocks[0].romanization, 'pakki dosti');
+});
+
 test('publishes the current line and repeated occurrences before slower batches finish', async () => {
   const originalFetch = global.fetch;
   let releaseSlow;
