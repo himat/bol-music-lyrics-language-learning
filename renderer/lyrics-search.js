@@ -89,7 +89,7 @@
       for (const row of this.pane.querySelectorAll('.lyric-row')) {
         const index = Number(row.dataset.index), line = this.getLine(index);
         if (!line) continue;
-        const fields = [line.original, line.translation, line.nativeScript, line.romanization];
+        const fields = [line.original, line.rawOriginal, line.translation, line.nativeScript, line.romanization];
         if (!fields.some((field) => findTextMatches(field, this.input.value).length)) continue;
         row.classList.add('lyric-find-hit');
         const original = row.querySelector('.lyric-original > span');

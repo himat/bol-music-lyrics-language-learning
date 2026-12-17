@@ -120,6 +120,10 @@ button { color: inherit; }
 ::highlight(lyric-find-current) { color: #171713; background: #ffb95e; }
 .column-headings { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; padding: 0 28px; align-items: center; color: #74736e; font-size: 9px; letter-spacing: .14em; border-bottom: 1px solid var(--line); }
 .english-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lyrics-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#alternateLyricsButton { padding: 4px 7px; color: #b7b6ad; background: rgba(255,255,255,.035); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font-size: 10px; letter-spacing: 0; }
+#alternateLyricsButton:hover:not(:disabled) { color: var(--ink); background: rgba(255,255,255,.08); }
+#alternateLyricsButton:disabled { opacity: .45; cursor: default; }
 .english-heading small { display: inline-flex; align-items: center; gap: 5px; color: var(--lime); font-size: 8px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .english-heading small::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 8px rgba(217,255,115,.6); animation: status-pulse .9s ease-in-out infinite alternate; }
 @keyframes status-pulse { to { opacity: .35; transform: scale(.7); } }

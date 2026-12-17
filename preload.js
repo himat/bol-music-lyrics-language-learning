@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('bol', {
   spotifySeek: (positionMs, shouldPlay) => ipcRenderer.invoke('spotify:seek', positionMs, shouldPlay),
   spotifyPlayTrack: (spotifyUrl, positionMs) => ipcRenderer.invoke('spotify:play-track', spotifyUrl, positionMs),
   fetchLyrics: (track) => ipcRenderer.invoke('lyrics:fetch', track),
+  fetchAlternateLyrics: (payload) => ipcRenderer.invoke('lyrics:alternate', payload),
   translate: (payload) => ipcRenderer.invoke('coach:translate', payload),
   onTranslationProgress: (callback) => {
     const handler = (_event, progress) => callback(progress);

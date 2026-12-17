@@ -4,7 +4,7 @@ const elements = Object.fromEntries([
   'currentLineDock','translationStatus','analyzeButton','toast','settingsDialog','settingsForm','settingsButton','targetLanguageInput','apiKeyInput','apiKeyStatus',
   'modelInput','apiKeyHelp','homeButton','previousButton','playPauseButton','nextButton','repeatButton',
   'flashcardsButton','flashcardCount','flashcardsDialog','flashcardsCloseButton','browseFlashcardsTab','studyFlashcardsTab',
-  'historyButton','historyPopover','historyList',
+  'historyButton','historyPopover','historyList','alternateLyricsButton',
   'flashcardsBrowseView','flashcardsStudyView','flashcardsList','flashcardDetail','vocabularyAddForm','vocabularyTextInput','vocabularyLanguageInput','vocabularyAddButton',
 ].map((id) => [id, document.getElementById(id)]));
 
@@ -16,6 +16,7 @@ const state = {
   loadToken: 0, translationRequestId: '', userBrowsing: false, programmaticScroll: false, browseTimer: null,
   isAnalyzing: false, analysisRequestId: '', analysisError: '', analysisStartedAt: 0, analysisTimer: null, spotifyPollInFlight: false,
   repeatMode: 'off', repeatRestarting: false,
+  alternateLyricsBusy: false, triedLyricsIds: [],
   flashcards: [], selectedFlashcardId: null, flashcardMode: 'browse', currentStudyCardId: null, studyRevealed: false,
   flashcardGenerationKeys: new Set(), flashcardGlossAttemptedKeys: new Set(), studyRatingInFlight: false,
   coachMode: 'coach', coachIndex: -1, coachPinned: false,
@@ -33,7 +34,7 @@ const lyricSearch = new LyricsSearch({
     const line = state.lyrics.lines.find((item) => item.index === index);
     if (!line) return null;
     const analysis = analysisFor(index);
-    return { original: line.text, translation: translationFor(index), nativeScript: analysis?.nativeScript || '', romanization: analysis?.romanization || '' };
+    return { original: displayLyricText(line, analysis), rawOriginal: line.text, translation: translationFor(index), nativeScript: analysis?.nativeScript || '', romanization: analysis?.romanization || '' };
   },
   onNavigate() {
     state.userBrowsing = true;
@@ -189,6 +190,7 @@ function setSource(label, connected) {
 }
 
 function renderTrack() {
+  renderAlternateLyricsControl();
   const track = state.track;
   elements.trackTitle.textContent = track.title;
   elements.trackArtist.textContent = track.artist + (track.album ? ` · ${track.album}` : '');
@@ -247,6 +249,10 @@ function renderTrackLanguages() {
 }
 
 function analysisFor(index) { return state.analysis?.lines?.find((line) => line.index === index); }
+function displayLyricText(line, analysis) {
+  const script = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u0dff]/u;
+  return !script.test(line.text) && script.test(analysis?.nativeScript || '') ? analysis.nativeScript : line.text;
+}
 function translationFor(index) { return analysisFor(index)?.translation || state.translations.get(index) || ''; }
 
 function languageLabel(analysis) {
@@ -813,7 +819,7 @@ function renderLyrics() {
     const original = document.createElement('div');
     original.className = 'lyric-original';
     const originalText = document.createElement('span');
-    appendGlossedWords(originalText, line.text, analysis);
+    appendGlossedWords(originalText, displayLyricText(line, analysis), analysis);
     original.appendChild(originalText);
     const label = languageLabel(analysis);
     if (label) {
@@ -907,7 +913,7 @@ function renderCurrentLineDock() {
   const translation = translationFor(line.index)
     ? escapeHTML(translationFor(line.index))
     : '<span class="translation-placeholder"></span>';
-  elements.currentLineDock.innerHTML = `<span class="dock-original"><span class="dock-live">Live</span><span class="dock-copy"><span>${glossedWordsHTML(line.text, analysis)}</span>${languageTag}</span></span><span class="dock-translation">${translation}</span>`;
+  elements.currentLineDock.innerHTML = `<span class="dock-original"><span class="dock-live">Live</span><span class="dock-copy"><span>${glossedWordsHTML(displayLyricText(line, analysis), analysis)}</span>${languageTag}</span></span><span class="dock-translation">${translation}</span>`;
   updateCurrentLineDockVisibility();
 }
 
@@ -1199,8 +1205,37 @@ function setEmpty(title, message) {
   elements.syncStatus.hidden = true;
 }
 
-async function loadTrack(track) {
+function renderAlternateLyricsControl() {
+  elements.alternateLyricsButton.disabled = state.alternateLyricsBusy || state.mode !== 'spotify';
+  elements.alternateLyricsButton.textContent = state.alternateLyricsBusy ? 'Searching alternatives…' : '↻ Try alternate lyrics';
+}
+
+async function tryAlternateLyrics() {
+  if (state.alternateLyricsBusy || state.mode !== 'spotify') return;
+  const token = state.loadToken;
+  const track = { ...state.track, positionMs: estimatedPosition(), observedAt: Date.now() };
+  state.alternateLyricsBusy = true;
+  renderAlternateLyricsControl();
+  try {
+    const lyrics = await window.bol.fetchAlternateLyrics({ track, excludedIds: state.triedLyricsIds, currentLines: state.lyrics.lines });
+    if (token !== state.loadToken) return;
+    if (!lyrics) {
+      showToast('No other original-script lyrics found for this recording.', 5000);
+      return;
+    }
+    showToast(lyrics.synced ? 'Found alternate lyrics in the original script.' : 'Found original-script lyrics without timing.', 5000);
+    await loadTrack({ ...state.track, positionMs: estimatedPosition(), observedAt: Date.now() }, lyrics);
+  } catch (error) {
+    if (token === state.loadToken) showToast(String(error.message || 'Could not search for alternate lyrics.').replace(/^Error invoking remote method '[^']+': Error:\s*/, ''), 5000);
+  } finally {
+    if (token === state.loadToken) { state.alternateLyricsBusy = false; renderAlternateLyricsControl(); }
+  }
+}
+
+async function loadTrack(track, replacement = null) {
   const token = ++state.loadToken;
+  state.alternateLyricsBusy = false;
+  if (!replacement) state.triedLyricsIds = [];
   cancelCoachHoverExit();
   state.track = track;
   state.positionBase = track.positionMs;
@@ -1227,9 +1262,10 @@ async function loadTrack(track) {
   renderTrack();
   setEmpty('Finding synchronized lyrics…', `${track.title} · ${track.artist}`);
   try {
-    const lyrics = await window.bol.fetchLyrics(track);
+    const lyrics = replacement || await window.bol.fetchLyrics(track);
     if (token !== state.loadToken) return;
     state.lyrics = lyrics;
+    if (lyrics.id != null) state.triedLyricsIds.push(lyrics.id);
     if (!state.lyrics.lines.length) throw new Error('This track is instrumental.');
     renderLyrics();
     syncAnalyzeButtonVisibility();
@@ -1551,6 +1587,7 @@ elements.previousButton.addEventListener('click', () => controlPlayback('previou
 elements.playPauseButton.addEventListener('click', () => controlPlayback('playPause'));
 elements.nextButton.addEventListener('click', () => controlPlayback('next'));
 elements.repeatButton.addEventListener('click', cycleRepeatMode);
+elements.alternateLyricsButton.addEventListener('click', tryAlternateLyrics);
 elements.currentLineDock.addEventListener('click', resumeLiveLine);
 elements.lyricsScroll.addEventListener('mouseleave', scheduleCoachHoverExit);
 elements.lyricsScroll.addEventListener('scroll', () => {

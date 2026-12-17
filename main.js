@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, safeStorage, shell, Menu, MenuItem } = requ
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { getSpotifyState, controlSpotify, seekSpotify, playSpotifyTrack } = require('./src/spotify');
-const { fetchLyrics } = require('./src/lyrics');
+const { fetchLyrics, fetchAlternateLyrics } = require('./src/lyrics');
 const { createCoach, reconcileTargetLanguageFits } = require('./src/coach');
 const { analysisCacheKey, readAnalysisCache, writeAnalysisCache } = require('./src/analysis-cache');
 const { readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard } = require('./src/flashcards');
@@ -163,6 +163,11 @@ app.whenReady().then(() => {
     analysisControllers.get(event.sender)?.abort();
     const settings = await loadSettings();
     return fetchLyrics(track, settings.targetLanguage);
+  });
+  ipcMain.handle('lyrics:alternate', async (event, { track, excludedIds, currentLines }) => {
+    const settings = await loadSettings();
+    const lyrics = await fetchAlternateLyrics(track, settings.targetLanguage, { excludedIds, currentLines });
+    return lyrics;
   });
   ipcMain.handle('coach:translate', async (event, payload) => {
     const { requestId, ...translationPayload } = payload;

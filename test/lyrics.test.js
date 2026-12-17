@@ -1,6 +1,45 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chooseBestLyrics, normalize, fetchLyrics } = require('../src/lyrics');
+const { chooseBestLyrics, normalize, fetchLyrics, fetchAlternateLyrics } = require('../src/lyrics');
+
+test('alternate search broadens soundtrack titles and prefers a matching original-script source', async (t) => {
+  const track = { title: 'Duniyaa (From "Luka Chuppi")', artist: 'Akhil', album: 'Luka Chuppi', durationMs: 223000 };
+  const current = { id: 1, trackName: track.title, artistName: 'Akhil', albumName: track.album, duration: 223, syncedLyrics: '[00:01.00] bulaavein tujhe yaar\n[03:30.00] meri galiyan aaj' };
+  const native = { ...current, id: 2, trackName: 'Duniyaa', syncedLyrics: '[00:01.00] बुलावे तुझे यार\n[03:30.00] मेरी गलियां आज' };
+  const queries = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const params = new URL(url).searchParams;
+    queries.push(params);
+    return { ok: true, json: async () => params.get('track_name') === 'Duniyaa' ? [native, { ...native, id: 3, trackName: 'Duniyaa Lofi Mix', duration: 201 }] : [current] };
+  });
+  const result = await fetchAlternateLyrics(track, 'Hindi', { excludedIds: [1], currentLines: normalize(current).lines });
+  assert.equal(result.id, 2);
+  assert.equal(result.lines[0].timeMs, 1000);
+  assert.ok(queries.some((query) => query.get('track_name') === 'Duniyaa'));
+});
+
+test('alternate search can select plain native lyrics while rejecting wrong versions and incomplete lyrics', async (t) => {
+  const track = { title: 'Song', artist: 'Singer', album: 'Album', durationMs: 200000 };
+  const native = { id: 2, trackName: 'Song', artistName: 'Singer', albumName: 'Album', duration: 200, plainLyrics: 'मेरी गलियां आज\nबुलावे तुझे यार' };
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [
+    { ...native, id: 1, trackName: 'Song (Live)', syncedLyrics: '[03:00.00] मेरी गलियां आज' },
+    { ...native, id: 3, duration: 250 },
+    { ...native, id: 4, plainLyrics: 'मेरी' },
+    { ...native, id: 5, artistName: 'Other Singer', albumName: 'Other Album' },
+    native,
+  ] }));
+  const result = await fetchAlternateLyrics(track, 'Hindi', { currentLines: [{ text: 'meri galiyan aaj bulaavein tujhe yaar' }] });
+  assert.equal(result.id, 2);
+  assert.equal(result.synced, false);
+});
+
+test('alternate search returns no match instead of another romanization or a repeated source', async (t) => {
+  const track = { title: 'Song', artist: 'Singer', album: 'Album', durationMs: 200000 };
+  const native = { id: 1, trackName: 'Song', artistName: 'Singer', duration: 200, syncedLyrics: '[00:01.00] मेरी गलियां' };
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => [native, { ...native, id: 2, syncedLyrics: '[00:01.00] meri galiyan' }] }));
+  assert.equal(await fetchAlternateLyrics(track, 'Hindi', { excludedIds: [1] }), null);
+  assert.equal(await fetchAlternateLyrics(track, 'Hindi', { currentLines: normalize(native).lines }), null);
+});
 
 const iAmInLoveTrack = { title: 'I Am In Love', artist: 'Pritam', album: 'Once Upon A Time In Mumbaai', durationMs: 285000 };
 

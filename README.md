@@ -7,6 +7,7 @@ Bol shows the lyrics of the song playing in Spotify alongside line-by-line Engli
 - Reads the current song and live playback position from the Spotify desktop app (no Spotify developer account needed).
 - Controls Spotify playback, including repeat off, repeat playlist/album, and repeat-one while Bol is open.
 - Fetches synchronized lyrics from LRCLIB and follows the playing line.
+- **Try alternate lyrics** searches other matching records for original-script lyrics. It keeps your current lyrics if no suitable alternative is found. When the source is romanized, original-script text also appears as language guidance becomes available.
 - Shows line-by-line English translations and word-level romanization/meaning hovers.
 - Searches the current song with **⌘F**: original lyrics, English translations, and available romanization. Search ignores case and Latin accents (`a` matches `ā`). Matching romanization appears under the original line. **Enter / Shift+Enter** or **⌘G / ⇧⌘G** moves between matching lines; **Esc** closes search. Live auto-scrolling pauses while search is open.
 - Saves words and phrases to a vocabulary collection with flashcard reviews.

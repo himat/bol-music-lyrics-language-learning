@@ -120,6 +120,45 @@ const NATIVE_SCRIPT_PATTERNS = {
 
 const SOUTH_ASIAN_SCRIPT_PATTERN = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u0dff]/u;
 
+function recordingTitle(value) {
+  return String(value || '').replace(/\s*\(from\s+["“].*?["”]\)\s*/gi, ' ').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+async function fetchAlternateLyrics(track, targetLanguage = 'Hindi', { excludedIds = [], currentLines = [] } = {}) {
+  const shortTitle = String(track.title || '').replace(/\s*\(from\s+["“].*?["”]\)\s*/gi, '').trim();
+  const searches = [
+    { track_name: track.title, artist_name: track.artist },
+    { track_name: shortTitle, artist_name: track.artist },
+    ...(track.album ? [{ track_name: shortTitle, album_name: track.album }] : []),
+  ];
+  const urls = [...new Set(searches.map((params) => `${BASE_URL}/search?${new URLSearchParams(params)}`))];
+  const responses = await Promise.allSettled(urls.map(request));
+  if (responses.every((response) => response.status === 'rejected')) throw responses[0].reason;
+  const excluded = new Set(excludedIds.map(String));
+  const seen = new Set();
+  const oldText = currentLines.map((line) => line.text).join('\n');
+  const oldWords = (oldText.match(/[\p{L}\p{M}\p{N}]+/gu) || []).length;
+  const oldEnd = currentLines.at(-1)?.timeMs || 0;
+  const candidates = responses.flatMap((response) => response.status === 'fulfilled' && Array.isArray(response.value) ? response.value : []).filter((record) => {
+    if (excluded.has(String(record.id)) || seen.has(String(record.id))) return false;
+    seen.add(String(record.id));
+    if (!(track.durationMs > 1000) || !(Number(record.duration) > 0) || Math.abs(Number(record.duration) * 1000 - track.durationMs) > 3000) return false;
+    if (recordingTitle(record.trackName) !== recordingTitle(track.title)) return false;
+    const artist = recordingTitle(track.artist);
+    const artistMatches = artist && (recordingTitle(record.artistName) === artist || String(record.artistName || '').split(/[,;/&]|\s+(?:feat\.?|ft\.?|and)\s+/i).some((credit) => recordingTitle(credit) === artist));
+    const albumMatches = track.album && recordingTitle(record.albumName) === recordingTitle(track.album);
+    if (!artistMatches && !albumMatches) return false;
+    const normalized = normalize(record);
+    if (!normalized.lines.length || normalized.lines.map((line) => line.text).join('\n') === oldText) return false;
+    const metrics = lyricsMetrics(record, targetLanguage);
+    return (metrics.nativeScriptRatio > 0.25 || metrics.southAsianScriptRatio > 0.25)
+      && metrics.wordCount >= oldWords * 0.65
+      && (!normalized.synced || !oldEnd || metrics.endTimeMs >= oldEnd - 10000);
+  });
+  const selected = chooseBestLyrics(null, candidates, track.durationMs, targetLanguage);
+  return selected ? normalize(selected) : null;
+}
+
 function timedCoverageWordCount(timed) {
   const wordsByTimestamp = new Map();
   timed.forEach((line) => {
@@ -195,4 +234,4 @@ function chooseBestLyrics(exact, results, durationMs = 0, targetLanguage = 'Hind
     || rankCompleteLyrics(pool, exact, distance, targetLanguage);
 }
 
-module.exports = { fetchLyrics, normalize, chooseBestLyrics };
+module.exports = { fetchLyrics, fetchAlternateLyrics, normalize, chooseBestLyrics };
