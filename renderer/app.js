@@ -317,7 +317,7 @@ function positionGlossAbovePointer(word, event) {
 
 function isSavedWord(language, word) {
   return state.flashcards.some((card) => normalizedWord(card.language) === normalizedWord(language)
-    && normalizedWord(card.word) === normalizedWord(word));
+    && [card.word, card.nativeScript, ...(card.wordAliases || [])].some((form) => form && normalizedWord(form) === normalizedWord(word)));
 }
 
 function flashcardPayload(word, context) {
@@ -501,7 +501,20 @@ function renderFlashcardDetail(card) {
 
 const vocabularyChatStorageKey = 'bol:vocabulary-chats:v1';
 function vocabularyChat(card) {
-  return state.vocabularyChats[card.id] ||= { messages: [], draft: '', updatedAt: Date.now() };
+  const chat = state.vocabularyChats[card.id] ||= { messages: [], draft: '', updatedAt: Date.now() };
+  let changed = false;
+  for (const id of card.mergedIds || []) {
+    const previous = state.vocabularyChats[id];
+    if (!previous) continue;
+    chat.messages = [...new Map([...chat.messages, ...previous.messages].map((message) => [JSON.stringify(message), message])).values()]
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    chat.draft = [...new Set([chat.draft, previous.draft].filter(Boolean))].join('\n');
+    chat.updatedAt = Math.max(chat.updatedAt, previous.updatedAt || 0);
+    delete state.vocabularyChats[id];
+    changed = true;
+  }
+  if (changed) saveVocabularyChats();
+  return chat;
 }
 function saveVocabularyChats() {
   const chats = Object.entries(state.vocabularyChats).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 100);
@@ -790,7 +803,7 @@ async function addOwnVocabulary(event) {
     state.selectedFlashcardId = result.card.id;
     elements.vocabularyTextInput.value = '';
     renderFlashcards();
-    showToast(`${result.card.kind === 'phrase' ? 'Phrase' : 'Word'} saved with daily examples`);
+    showToast(result.created ? `${result.card.kind === 'phrase' ? 'Phrase' : 'Word'} saved with daily examples` : 'Already saved · vocabulary updated');
   } catch (error) {
     showToast(String(error.message || 'Could not add this vocabulary.').replace(/^Error invoking remote method '[^']+': Error:\s*/, ''), 5000);
   } finally {

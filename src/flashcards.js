@@ -8,7 +8,51 @@ function clean(value) {
 }
 
 function normalizeWord(value) {
-  return clean(value).normalize('NFKC').toLocaleLowerCase();
+  return clean(value).normalize('NFKC').toLocaleLowerCase().replace(/\s+/gu, ' ');
+}
+
+function sameVocabulary(left, right) {
+  if (normalizeWord(left.language) !== normalizeWord(right.language)) return false;
+  // Match known native spellings, never pronunciation alone: homophones can be different words.
+  if (clean(left.nativeScript) && clean(right.nativeScript)) {
+    return normalizeWord(left.nativeScript) === normalizeWord(right.nativeScript);
+  }
+  const forms = (card) => [card.word, card.nativeScript, ...(card.wordAliases || [])].map(normalizeWord).filter(Boolean);
+  const leftForms = new Set(forms(left));
+  return forms(right).some((form) => leftForms.has(form));
+}
+
+function mergeDuplicateCards(cards) {
+  const merged = [];
+  for (const card of cards) {
+    const index = merged.findIndex((existing) => sameVocabulary(existing, card));
+    if (index < 0) { merged.push(card); continue; }
+    const pair = [merged[index], card].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+    const [first, second] = pair;
+    const firstStudy = normalizeStudyState(first.study);
+    const secondStudy = normalizeStudyState(second.study);
+    const latestStudy = String(firstStudy.lastReviewedAt || '') >= String(secondStudy.lastReviewedAt || '') ? firstStudy : secondStudy;
+    const examples = new Map();
+    for (const example of [...(first.examples || []), ...(second.examples || [])]) {
+      const key = normalizeWord(example.text);
+      const existing = examples.get(key);
+      if (!existing || (example.wordGlosses?.length || 0) > (existing.wordGlosses?.length || 0)) examples.set(key, example);
+    }
+    merged[index] = {
+      ...second, ...first,
+      nativeScript: first.nativeScript || second.nativeScript || '',
+      romanization: first.romanization || second.romanization || '',
+      meaning: first.meaning || second.meaning || '',
+      updatedAt: [first.updatedAt, second.updatedAt, first.createdAt, second.createdAt].filter(Boolean).sort().at(-1) || null,
+      mergedIds: [...new Set([second.id, ...(first.mergedIds || []), ...(second.mergedIds || [])])].filter((id) => id && id !== first.id),
+      wordAliases: [...new Set([first.word, second.word, ...(first.wordAliases || []), ...(second.wordAliases || [])].filter(Boolean))],
+      contexts: dedupeContexts([...(first.contexts || []), ...(second.contexts || [])]),
+      examples: [...examples.values()],
+      wordGlosses: [...new Map([...(second.wordGlosses || []), ...(first.wordGlosses || [])].map((gloss) => [normalizeWord(gloss.word), gloss])).values()],
+      study: { ...latestStudy, reviews: firstStudy.reviews + secondStudy.reviews, lapses: firstStudy.lapses + secondStudy.lapses },
+    };
+  }
+  return merged;
 }
 
 function normalizeRomanization(value, language) {
@@ -40,6 +84,17 @@ async function writeFlashcards(filePath, store) {
   const temporaryPath = `${filePath}.tmp`;
   await fs.writeFile(temporaryPath, JSON.stringify(store, null, 2));
   await fs.rename(temporaryPath, filePath);
+}
+
+async function consolidateFlashcards(filePath) {
+  const store = await readFlashcards(filePath);
+  const cards = mergeDuplicateCards(store.cards);
+  if (cards.length < store.cards.length) {
+    // Retain a recovery copy before combining previously saved records.
+    await fs.copyFile(filePath, `${filePath}.before-dedup-${crypto.randomUUID()}.bak`);
+    await writeFlashcards(filePath, { ...store, cards });
+  }
+  return { ...store, cards };
 }
 
 function contextKey(context) {
@@ -103,10 +158,10 @@ function sanitizeWordGlosses(glosses = [], language = '') {
 }
 
 async function upsertFlashcard(filePath, input) {
-  const store = await readFlashcards(filePath);
-  const id = flashcardId(input.language, input.word);
-  const existingIndex = store.cards.findIndex((card) => card.id === id);
+  const store = await consolidateFlashcards(filePath);
+  const existingIndex = store.cards.findIndex((card) => card.id === input.id || card.mergedIds?.includes(input.id) || sameVocabulary(card, input));
   const existing = existingIndex >= 0 ? store.cards[existingIndex] : null;
+  const id = existing?.id || flashcardId(input.language, input.nativeScript || input.word);
   const now = new Date().toISOString();
   const incomingContext = sanitizeContext(input.context);
   const contexts = dedupeContexts([...(existing?.contexts || []), incomingContext]);
@@ -114,6 +169,7 @@ async function upsertFlashcard(filePath, input) {
   const incomingExamples = sanitizeExamples(input.examples, language);
   const incomingWordGlosses = sanitizeWordGlosses(input.wordGlosses, language);
   const card = {
+    ...existing,
     id,
     kind: input.kind === 'phrase' ? 'phrase' : (existing?.kind || 'word'),
     word: clean(input.word) || existing?.word || '',
@@ -121,6 +177,7 @@ async function upsertFlashcard(filePath, input) {
     romanization: normalizeRomanization(input.romanization, language) || existing?.romanization || '',
     meaning: clean(input.meaning) || existing?.meaning || '',
     language,
+    wordAliases: [...new Set([...(existing?.wordAliases || []), existing?.word, input.word].filter(Boolean))],
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     contexts,
@@ -130,20 +187,22 @@ async function upsertFlashcard(filePath, input) {
   };
   if (existingIndex >= 0) store.cards[existingIndex] = card;
   else store.cards.unshift(card);
+  store.cards = mergeDuplicateCards(store.cards);
+  const saved = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
   await writeFlashcards(filePath, store);
-  return { card, created: existingIndex < 0, cards: store.cards };
+  return { card: saved, created: existingIndex < 0 && !saved.mergedIds?.length, cards: store.cards };
 }
 
 async function deleteFlashcard(filePath, id) {
-  const store = await readFlashcards(filePath);
-  store.cards = store.cards.filter((card) => card.id !== id);
+  const store = await consolidateFlashcards(filePath);
+  store.cards = store.cards.filter((card) => card.id !== id && !card.mergedIds?.includes(id));
   await writeFlashcards(filePath, store);
   return store.cards;
 }
 
 async function reviewFlashcard(filePath, id, rating, now = Date.now()) {
-  const store = await readFlashcards(filePath);
-  const card = store.cards.find((item) => item.id === id);
+  const store = await consolidateFlashcards(filePath);
+  const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
   if (!card) throw new Error('Flashcard not found.');
   card.study = scheduleReview(card.study, rating, now);
   card.updatedAt = card.study.lastReviewedAt;
@@ -151,4 +210,4 @@ async function reviewFlashcard(filePath, id, rating, now = Date.now()) {
   return { card, cards: store.cards };
 }
 
-module.exports = { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, sanitizeExamples, sanitizeWordGlosses, normalizeRomanization, dedupeContexts };
+module.exports = { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, sanitizeExamples, sanitizeWordGlosses, normalizeRomanization, dedupeContexts, sameVocabulary, mergeDuplicateCards, consolidateFlashcards };

@@ -1,6 +1,6 @@
 {
   "name": "bol-language-player",
-  "version": "0.5.30",
+  "version": "0.5.31",
   "description": "Learn everyday language from the music playing in Spotify.",
   "main": "main.js",
   "type": "commonjs",

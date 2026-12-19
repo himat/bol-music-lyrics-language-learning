@@ -5,7 +5,7 @@ const { getSpotifyState, controlSpotify, seekSpotify, playSpotifyTrack } = requi
 const { fetchLyrics, fetchAlternateLyrics } = require('./src/lyrics');
 const { createCoach, reconcileTargetLanguageFits, findIncompleteAnalysisLines } = require('./src/coach');
 const { analysisCacheKey, readAnalysisCache, writeAnalysisCache } = require('./src/analysis-cache');
-const { readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard } = require('./src/flashcards');
+const { readFlashcards, consolidateFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard } = require('./src/flashcards');
 const { normalizeStudyState, ratingIntervals } = require('./src/spaced-repetition');
 
 let mainWindow;
@@ -230,9 +230,9 @@ app.whenReady().then(() => {
     const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to ask questions about lyrics.');
     return createCoach({ ...settings, apiKey }).answerLyricQuestion(payload);
   });
-  ipcMain.handle('flashcards:list', async () => (await readFlashcards(flashcardsPath())).cards.map(presentFlashcard));
+  ipcMain.handle('flashcards:list', () => serializeFlashcardWrite(async () => (await consolidateFlashcards(flashcardsPath())).cards.map(presentFlashcard)));
   ipcMain.handle('vocabulary:chat', async (_event, { cardId, history, question }) => {
-    const card = (await readFlashcards(flashcardsPath())).cards.find((item) => item.id === cardId);
+    const card = (await readFlashcards(flashcardsPath())).cards.find((item) => item.id === cardId || item.mergedIds?.includes(cardId));
     if (!card) throw new Error('This saved word or phrase could not be found.');
     const settings = await loadSettings();
     const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to ask about your vocabulary.');
