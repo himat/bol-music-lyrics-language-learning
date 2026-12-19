@@ -257,7 +257,7 @@ function translationFor(index) { return analysisFor(index)?.translation || state
 
 function languageLabel(analysis) {
   if (!analysis) return '';
-  return analysis.language || 'Language unclear';
+  return analysis.language?.trim() || 'Analysis incomplete';
 }
 
 function learningVerdict(analysis) {

@@ -393,24 +393,26 @@ function createCoach({ apiKey, model, targetLanguage }) {
           schema: analysisSchema,
           maxOutputTokens: 6000,
         }));
+        const incompleteLines = findIncompleteAnalysisLines(compactLines, batch);
+        const incompleteIndexes = new Set(incompleteLines.map((line) => line.index));
+        batch = { ...batch, lines: (batch.lines || []).filter((line) => !incompleteIndexes.has(line.index)) };
         publish(batch);
         console.info('[coach] batch available', { lineCount: compactLines.length, elapsedMs: Date.now() - startedAt });
-        const returnedIndexes = new Set((batch.lines || []).map((line) => line.index));
-        const omittedLines = compactLines.filter((line) => !returnedIndexes.has(line.index));
+        const omittedLines = incompleteLines;
         if (omittedLines.length) {
           const recoveredLines = await Promise.all(omittedLines.map((omittedLine) => retryTransientAnalysis(async () => {
             const repair = await requestAnalysis({
               apiKey,
               model,
-              instructions: `Analyze exactly the one omitted lyric line for an adult learner whose target language is ${targetLanguage || 'Hindi'}. Identify its actual language; return its complete wording in the normal native script, concise English translation, readable Latin romanization, real-world register, and a short usage explanation. Set targetLanguageFit relative to ${targetLanguage || 'Hindi'}. Include a separate word gloss for every lexical token. If the lyric is not natural daily speech, include a common daily alternative with its English translation and complete word glosses; otherwise leave all daily-alternative fields empty. Preserve the supplied index exactly and return no unrelated lines.`,
+              instructions: `Analyze exactly the one missing or incomplete lyric line for an adult learner whose target language is ${targetLanguage || 'Hindi'}. Identify its actual language; return its complete wording in the normal native script, concise English translation, readable Latin romanization, real-world register, and a short usage explanation. Never return empty language or translation fields for meaningful lyrics. Set targetLanguageFit relative to ${targetLanguage || 'Hindi'}. Include a separate word gloss for every lexical token. If the lyric is not natural daily speech, include a common daily alternative with its English translation and complete word glosses; otherwise leave all daily-alternative fields empty. Preserve the supplied index exactly and return no unrelated lines.`,
               input: { track: { title: track.title, artist: track.artist }, lines: [omittedLine] },
               name: 'song_language_coach_line_repair',
               schema: analysisSchema,
               maxOutputTokens: 2400,
             });
             const recovered = repair.lines?.find((line) => line.index === omittedLine.index);
-            if (!recovered) {
-              const error = new Error(`The language coach skipped lyric line ${omittedLine.index + 1}.`);
+            if (findIncompleteAnalysisLines([omittedLine], repair).length) {
+              const error = new Error(`The language coach returned incomplete analysis for lyric line ${omittedLine.index + 1}.`);
               error.transient = true;
               throw error;
             }
@@ -530,6 +532,19 @@ function normalizedWord(value) {
   return String(value || '').normalize('NFKC').replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, '').toLocaleLowerCase();
 }
 
+function findIncompleteAnalysisLines(sourceLines, analysis) {
+  const results = new Map((analysis?.lines || []).map((line) => [line.index, line]));
+  return sourceLines.filter((source) => {
+    const result = results.get(source.index);
+    if (!result) return true;
+    if (!/\p{L}/u.test(source.text)) return false;
+    if (!String(result.language || '').trim()) return true;
+    // Vocalizations can legitimately have no translation, but need an explicit explanation.
+    return !String(result.translation || '').trim()
+      && !(result.targetLanguageFit === 'unclear' && String(result.explanation || '').trim());
+  });
+}
+
 function lexicalWords(text) {
   const words = [];
   const seen = new Set();
@@ -645,4 +660,4 @@ function extractOutputText(response) {
     .join('');
 }
 
-module.exports = { createCoach, analysisSchema, translationSchema, flashcardExamplesSchema, lyricChatSchema, trimChatHistory, extractOutputText, extractCompleteArrayObjects, planAnalysis, analysisLineKey, lexicalWords, findMissingGlosses, mergeGlossCorrections, findMissingExampleGlosses, mergeExampleGlossCorrections, reconcileTargetLanguageFits, isTransientAnalysisError, retryTransientAnalysis };
+module.exports = { createCoach, analysisSchema, translationSchema, flashcardExamplesSchema, lyricChatSchema, trimChatHistory, extractOutputText, extractCompleteArrayObjects, planAnalysis, analysisLineKey, lexicalWords, findIncompleteAnalysisLines, findMissingGlosses, mergeGlossCorrections, findMissingExampleGlosses, mergeExampleGlossCorrections, reconcileTargetLanguageFits, isTransientAnalysisError, retryTransientAnalysis };

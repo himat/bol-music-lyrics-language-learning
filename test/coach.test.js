@@ -1,6 +1,57 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createCoach, extractOutputText, extractCompleteArrayObjects, planAnalysis, analysisSchema, translationSchema, flashcardExamplesSchema, lyricChatSchema, trimChatHistory, lexicalWords, findMissingGlosses, mergeGlossCorrections, findMissingExampleGlosses, mergeExampleGlossCorrections, reconcileTargetLanguageFits, retryTransientAnalysis } = require('../src/coach');
+const { findIncompleteAnalysisLines } = require('../src/coach');
+
+test('detects empty cached sentence analysis without rejecting explained vocalizations or music markers', () => {
+  const sources = [
+    { index: 0, text: 'तू पास है, मेरे पास है ऐसे' },
+    { index: 1, text: 'Ooh-ooh' },
+    { index: 2, text: '♪' },
+    { index: 3, text: 'Another sentence' },
+    { index: 4, text: 'Missing line' },
+  ];
+  const cached = { lines: [
+    { index: 0, language: '', translation: '', targetLanguageFit: 'unclear', explanation: '' },
+    { index: 1, language: 'unclear', translation: '', targetLanguageFit: 'unclear', explanation: 'A non-lexical vocalization.' },
+    { index: 2, language: '', translation: '' },
+    { index: 3, language: 'English', translation: ' ' },
+  ] };
+  assert.deepEqual(findIncompleteAnalysisLines(sources, cached).map((line) => line.index), [0, 3, 4]);
+});
+
+test('repairs blank Saiyaara analysis before publishing and reuses it for repeated lyrics', async (t) => {
+  const source = 'तू पास है, मेरे पास है ऐसे';
+  const requests = [];
+  const progress = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const request = JSON.parse(options.body);
+    requests.push(request.text.format.name);
+    const repaired = request.text.format.name === 'song_language_coach_line_repair';
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ language: 'Hindi', summary: '', lines: [{
+      index: 0, nativeScript: repaired ? source : '', language: repaired ? 'Hindi' : '',
+      translation: repaired ? 'You are close, close to me like this.' : '',
+      targetLanguageFit: repaired ? 'target' : 'unclear', explanation: '',
+      wordGlosses: repaired ? lexicalWords(source).map((word) => ({ word, romanization: 'word', meaning: 'meaning' })) : [],
+      dailyAlternativeWordGlosses: [],
+    }] }) }) };
+  });
+  const result = await createCoach({ apiKey: 'test', targetLanguage: 'Hindi' }).analyze({
+    track: { title: 'Saiyaara' }, lines: [{ index: 0, text: source }, { index: 2, text: source }],
+  }, (event) => progress.push(event));
+  assert.deepEqual(requests, ['song_language_coach', 'song_language_coach_line_repair']);
+  assert.ok(progress.every((event) => event.lines.every((line) => line.language === 'Hindi' && line.translation)));
+  assert.deepEqual(result.lines.map((line) => [line.index, line.language]), [[0, 'Hindi'], [2, 'Hindi']]);
+});
+
+test('does not accept a repair that returns another empty analysis', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({
+    language: 'Hindi', lines: [{ index: 0, language: '', translation: '' }],
+  }) }) }));
+  const progress = [];
+  await assert.rejects(createCoach({ apiKey: 'test' }).analyze({ track: {}, lines: [{ index: 0, text: 'A meaningful sentence' }] }, (event) => progress.push(event)), /incomplete analysis/);
+  assert.ok(progress.every((event) => event.lines.length === 0));
+});
 
 test('extracts text from a raw Responses API payload', () => {
   const response = {
@@ -75,7 +126,7 @@ test('publishes the current line and repeated occurrences before slower batches 
     active -= 1;
     return { ok: true, json: async () => ({ output_text: JSON.stringify({
       language: 'Hindi', summary: '', lines: input.lines.map(({ index, text }) => ({
-        index, translation: text, wordGlosses: [{ word: text, romanization: text, meaning: text }],
+        index, language: 'Hindi', translation: text, wordGlosses: [{ word: text, romanization: text, meaning: text }],
       })),
     }) }) };
   };
@@ -112,7 +163,7 @@ test('publishes usable coaching before waiting for missing gloss repairs', async
       ] }) }) };
     }
     return { ok: true, json: async () => ({ output_text: JSON.stringify({
-      language: 'English', summary: '', lines: [{ index: 0, translation: 'hello', wordGlosses: [], dailyAlternativeWordGlosses: [] }],
+      language: 'English', summary: '', lines: [{ index: 0, language: 'English', translation: 'hello', wordGlosses: [], dailyAlternativeWordGlosses: [] }],
     }) }) };
   };
   try {
@@ -133,7 +184,7 @@ test('keeps publishing successful batches when another batch fails', async () =>
     const { lines } = JSON.parse(JSON.parse(options.body).input);
     if (lines[0].index === 0) return { ok: false, status: 400, json: async () => ({ error: { message: 'Batch rejected' } }) };
     return { ok: true, json: async () => ({ output_text: JSON.stringify({ language: 'Hindi', summary: '',
-      lines: lines.map(({ index, text }) => ({ index, translation: text, wordGlosses: [{ word: text }] })),
+      lines: lines.map(({ index, text }) => ({ index, language: 'Hindi', translation: text, wordGlosses: [{ word: text }] })),
     }) }) };
   };
   try {
