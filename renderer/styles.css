@@ -98,7 +98,7 @@ button { color: inherit; }
 .transport-controls .repeat-button.active:hover:not(:disabled) { color: #171713; background: #e4ff93; border-color: transparent; }
 .transport-controls .repeat-button svg { width: 17px; height: 17px; fill: none; stroke-width: 1.8; stroke-linecap: round; }
 .repeat-button .repeat-one { display: none; position: absolute; inset: 0; place-items: center; color: inherit; font-size: 11px; font-weight: 900; line-height: 1; }
-.repeat-button.one svg { width: 22px; height: 22px; }
+.repeat-button.one svg { width: 24px; height: 24px; }
 .repeat-button.one .repeat-one { display: grid; }
 .progress-row { display: grid; grid-template-columns: 30px minmax(80px, 270px) 34px; gap: 9px; align-items: center; color: #74746e; font-size: 10px; font-variant-numeric: tabular-nums; }
 .progress-track { height: 3px; border-radius: 99px; background: #363632; overflow: hidden; }
