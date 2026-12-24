@@ -1,3 +1,5 @@
+const { sanitizeUsage, mixedScriptFields, usageScriptProblems } = require('./vocabulary-usage');
+
 const analysisSchema = {
   type: 'object',
   additionalProperties: false,
@@ -201,6 +203,24 @@ async function requestStructured(options) {
     console.info('[coach] request failed', { kind: options.name, elapsedMs: Date.now() - startedAt, status: error.status || error.name });
     throw error;
   }
+}
+
+async function requestCheckedUsage(options, nested = false) {
+  let previousOutput;
+  let invalidFields = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await requestStructured({
+      ...options,
+      instructions: `${options.instructions} Keep each word in one alphabet. Never splice Latin letters into a native-script word. Whole English words in code-switched text and complete native-script words quoted in English explanations are allowed. Latin romanization fields must contain no native-script letters or vowel marks.${attempt ? ' Correct the invalid fields identified in repair and return the complete response in the original schema.' : ''}`,
+      input: attempt ? { ...options.input, repair: { invalidFields, previousOutput } } : options.input,
+    });
+    const usage = nested ? result.usage : result;
+    invalidFields = [...new Set([...mixedScriptFields(result), ...usageScriptProblems(usage).map((field) => nested ? `usage.${field}` : field)])];
+    if (sanitizeUsage(usage) && !invalidFields.length) return result;
+    if (!invalidFields.length) invalidFields = [nested ? 'usage' : 'usage fields'];
+    previousOutput = result;
+  }
+  throw new Error('The coach returned malformed vocabulary text after retrying. Please try again.');
 }
 
 async function requestStructuredResponse({ apiKey, model, instructions, input, name, schema, maxOutputTokens, timeoutMs = 60000, signal }) {
@@ -497,7 +517,7 @@ function createCoach({ apiKey, model, targetLanguage }) {
       };
     },
     async generateFlashcardExamples(card) {
-      let generated = await requestStructured({
+      let generated = await requestCheckedUsage({
         apiKey,
         model,
         instructions: `Create a saved-vocabulary card for an adult learning ${targetLanguage || card.language || 'Hindi'} for real daily conversation. The input may be native script, Latin transliteration, or English. Preserve the supplied target-language word or phrase and its contextual meaning, even if it is poetic; use the usage note to explain its limits. Only translate an English input into a natural target-language expression. Return complete nativeScript (Devanagari for Hindi), entirely lowercase readable Latin romanization, concise English meaning, and the canonical short language name. Cover every individual lexical word in nativeScript with an exact surface-word gloss, lowercase romanization and contextual English meaning. Write exactly three distinct, short examples using the item or a grammatical inflection, in situations where it would actually be natural. Do not force a poetic or formal item into casual daily speech or imply that such examples make it a neutral everyday choice. Return each example in native script, lowercase romanization and English, with a separate gloss for every lexical word; never combine multiple words into one gloss. Avoid copied song lyrics and contrived repetition. ${vocabularyUsageInstructions}`,
@@ -513,7 +533,7 @@ function createCoach({ apiKey, model, targetLanguage }) {
         name: 'flashcard_conversation_examples',
         schema: flashcardExamplesSchema,
         maxOutputTokens: 2600,
-      });
+      }, true);
       const missing = findMissingExampleGlosses(generated.examples);
       if (missing.length) {
         const correction = await requestStructured({
@@ -527,10 +547,11 @@ function createCoach({ apiKey, model, targetLanguage }) {
         });
         generated = mergeExampleGlossCorrections(generated, correction);
       }
+      if (mixedScriptFields(generated).length) throw new Error('The coach returned a mixed-script word. Please regenerate the vocabulary examples.');
       return generated;
     },
     async assessVocabularyUsage(card) {
-      return requestStructured({
+      return requestCheckedUsage({
         apiKey, model,
         instructions: vocabularyUsageInstructions,
         input: { word: card.word, nativeScript: card.nativeScript || '', romanization: card.romanization || '', meaning: card.meaning || '', language: card.language || targetLanguage, kind: card.kind || 'word', sources: (card.contexts || []).slice(0, 3).map(({ text, translation }) => ({ text, translation })) },
