@@ -530,7 +530,7 @@ function vocabularyUsageHTML(card) {
   const warning = VocabularyUsage.usageNeedsWarning(usage);
   if (warning && acknowledged) return '<div class="vocabulary-usage-summary">Usage note dismissed · learning by choice <button type="button" data-usage-restore>Show usage note</button></div>';
   const title = { everyday: 'Everyday usage', context_dependent: 'Usage depends on context', not_everyday: 'Not a neutral everyday choice', uncertain: 'Everyday usage is uncertain' }[usage.suitability];
-  const alternative = usage.alternative.nativeScript ? `<div class="usage-alternative"><small>EVERYDAY ALTERNATIVE</small><p>${escapeHTML(usage.alternative.nativeScript)}</p><em>${escapeHTML(usage.alternative.romanization)}</em><span>${escapeHTML(usage.alternative.translation)}</span></div>` : '';
+  const alternative = usage.alternative.nativeScript ? `<div class="usage-alternative"><small>${warning ? 'EVERYDAY ALTERNATIVE' : 'OPTIONAL ALTERNATIVE'}</small><p>${escapeHTML(usage.alternative.nativeScript)}</p><em>${escapeHTML(usage.alternative.romanization)}</em><span>${escapeHTML(usage.alternative.translation)}</span></div>` : '';
   return `<div class="vocabulary-usage ${warning ? 'warning' : 'everyday'}"><strong>${escapeHTML(title)}</strong><small class="usage-register">${escapeHTML(usage.register)}</small><p>${escapeHTML(usage.note)}</p>${alternative}${warning ? '<div class="usage-actions"><button type="button" data-usage-accept>I want to learn this anyway</button></div>' : ''}</div>`;
 }
 

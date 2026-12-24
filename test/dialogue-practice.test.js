@@ -4,8 +4,8 @@ const { shuffledVocabulary, eligibleForDialogue, validateDialogue } = require('.
 const { usageKey } = require('../src/vocabulary-usage');
 const { createCoach } = require('../src/coach');
 
-const common = { suitability: 'everyday', register: 'common', note: 'A natural everyday expression.', alternative: { nativeScript: '', romanization: '', translation: '' } };
-const poetic = { ...common, suitability: 'not_everyday', register: 'poetic', note: 'A literary expression.' };
+const common = { suitability: 'everyday', warningReason: 'none', register: 'common', note: 'A natural everyday expression.', alternative: { nativeScript: '', romanization: '', translation: '' } };
+const poetic = { ...common, suitability: 'not_everyday', warningReason: 'literary', register: 'poetic', note: 'A literary expression.' };
 
 test('randomizes a copy of saved vocabulary and matches Hindi language codes without mixing other languages', () => {
   const cards = [{ id: 'a', language: 'Hindi' }, { id: 'b', language: 'hi' }, { id: 'c', language: 'Telugu' }];
@@ -57,7 +57,7 @@ test('usage assessment receives the saved body meaning and lyric context, while 
   await coach.assessVocabularyUsage(card);
   assert.equal(requests[0].input.meaning, 'body');
   assert.equal(requests[0].input.sources[0].text, 'देख मेरा बदन');
-  assert.match(requests[0].instructions, /saved meaning/);
+  assert.match(requests[0].instructions, /saved meaning/i);
   await coach.generateVocabularyDialogue([card]);
   assert.equal(requests[1].input.vocabulary[0].cardId, 'body');
   assert.deepEqual(requests[1].input.vocabulary[0].usage, common);

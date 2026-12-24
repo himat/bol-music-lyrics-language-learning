@@ -1,15 +1,17 @@
 (function (root) {
   function sanitizeUsage(value) {
     if (!value || !['everyday', 'context_dependent', 'not_everyday', 'uncertain'].includes(value.suitability)) return null;
-    if (value.version !== undefined && value.version !== 2) return null;
+    if (value.version !== undefined && value.version !== 3) return null;
+    if (!['none', 'literary', 'rare_or_archaic', 'specialized_meaning', 'regional', 'uncertain'].includes(value.warningReason)) return null;
     const note = String(value.note || '').trim();
     const register = String(value.register || '').trim();
     if (!note || !register) return null;
     const alternative = Object.fromEntries(['nativeScript', 'romanization', 'translation'].map((key) => [key, String(value.alternative?.[key] || '').trim()]));
     if (Object.values(alternative).some(Boolean) && !Object.values(alternative).every(Boolean)) return null;
     alternative.romanization = alternative.romanization.toLocaleLowerCase('en');
-    const suitability = value.suitability === 'everyday' && !['common', 'casual'].includes(register) ? 'context_dependent' : value.suitability;
-    return { version: 2, suitability, register, note, alternative };
+    const warningReason = value.suitability === 'uncertain' ? 'uncertain' : value.warningReason;
+    const suitability = warningReason === 'none' ? 'everyday' : warningReason === 'uncertain' ? 'uncertain' : value.suitability === 'not_everyday' ? 'not_everyday' : 'context_dependent';
+    return { version: 3, suitability, warningReason, register, note, alternative };
   }
 
   function usageKey(value) {
@@ -19,7 +21,7 @@
 
   function usageNeedsWarning(value) {
     const usage = sanitizeUsage(value);
-    return Boolean(usage && usage.suitability !== 'everyday');
+    return Boolean(usage && usage.warningReason !== 'none');
   }
 
   function usageAcknowledged(card) {
