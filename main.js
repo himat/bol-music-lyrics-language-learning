@@ -5,11 +5,30 @@ const { getSpotifyState, controlSpotify, seekSpotify, playSpotifyTrack } = requi
 const { fetchLyrics, fetchAlternateLyrics } = require('./src/lyrics');
 const { createCoach, reconcileTargetLanguageFits, findIncompleteAnalysisLines } = require('./src/coach');
 const { analysisCacheKey, readAnalysisCache, writeAnalysisCache } = require('./src/analysis-cache');
-const { readFlashcards, consolidateFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard } = require('./src/flashcards');
+const { readFlashcards, consolidateFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, updateVocabularyUsage, acknowledgeVocabularyUsage } = require('./src/flashcards');
+const { sanitizeUsage } = require('./src/vocabulary-usage');
+const { shuffledVocabulary, eligibleForDialogue, validateDialogue } = require('./src/dialogue-practice');
 const { normalizeStudyState, ratingIntervals } = require('./src/spaced-repetition');
 
 let mainWindow;
 let flashcardWriteQueue = Promise.resolve();
+const vocabularyUsageChecks = new Map();
+
+async function checkSavedVocabularyUsage(id, existingSettings) {
+  if (vocabularyUsageChecks.has(id)) return vocabularyUsageChecks.get(id);
+  const pending = (async () => {
+    const store = await readFlashcards(flashcardsPath());
+    const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
+    if (!card) throw new Error('Vocabulary not found.');
+    if (sanitizeUsage(card.usage)) return presentFlashcardResult({ card, cards: store.cards });
+    const settings = existingSettings || await loadSettings();
+    const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to check everyday usage.');
+    const usage = await createCoach({ ...settings, apiKey }).assessVocabularyUsage(card);
+    return serializeFlashcardWrite(async () => presentFlashcardResult(await updateVocabularyUsage(flashcardsPath(), id, usage)));
+  })();
+  vocabularyUsageChecks.set(id, pending);
+  try { return await pending; } finally { vocabularyUsageChecks.delete(id); }
+}
 const translationControllers = new WeakMap();
 const analysisControllers = new WeakMap();
 
@@ -251,7 +270,35 @@ app.whenReady().then(() => {
       language: generated.language,
       wordGlosses: generated.wordGlosses,
       examples: generated.examples,
+      usage: generated.usage,
     })));
+  });
+  ipcMain.handle('vocabulary:usage', (_event, id) => checkSavedVocabularyUsage(id));
+  ipcMain.handle('vocabulary:acknowledge-usage', (_event, id, acknowledged) => serializeFlashcardWrite(async () => presentFlashcardResult(await acknowledgeVocabularyUsage(flashcardsPath(), id, acknowledged))));
+  ipcMain.handle('vocabulary:dialogue', async (_event, { includeAcknowledged = false } = {}) => {
+    const settings = await loadSettings();
+    const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to generate practice dialogues.');
+    const language = settings.targetLanguage || 'Hindi';
+    const pool = shuffledVocabulary((await readFlashcards(flashcardsPath())).cards, language).slice(0, 18);
+    if (!pool.length) throw new Error(`Save some ${language} vocabulary first.`);
+    const selected = [];
+    let checkFailure = '';
+    for (let index = 0; index < pool.length && selected.length < 6; index += 3) {
+      const checked = await Promise.allSettled(pool.slice(index, index + 3).map((card) => checkSavedVocabularyUsage(card.id, settings)));
+      for (const result of checked) {
+        if (result.status === 'fulfilled' && eligibleForDialogue(result.value.card, includeAcknowledged)) selected.push(result.value.card);
+        if (result.status === 'rejected') checkFailure = result.reason?.message || 'Usage check failed.';
+      }
+    }
+    if (!selected.length) throw new Error(checkFailure || 'No everyday vocabulary is ready for dialogue practice. Review the usage notes, or choose to include vocabulary you have accepted.');
+    const cards = selected.slice(0, 6);
+    const dialogue = validateDialogue(await createCoach({ ...settings, apiKey }).generateVocabularyDialogue(cards), cards);
+    return { ...dialogue, language, createdAt: new Date().toISOString(), cards: (await readFlashcards(flashcardsPath())).cards.map(presentFlashcard) };
+  });
+  ipcMain.handle('vocabulary:dialogue-glosses', async (_event, dialogue) => {
+    const settings = await loadSettings();
+    const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to add word meanings.');
+    return createCoach({ ...settings, apiKey }).addDialogueGlosses(dialogue);
   });
   ipcMain.handle('flashcards:delete', (_event, id) => serializeFlashcardWrite(async () => (await deleteFlashcard(flashcardsPath(), id)).map(presentFlashcard)));
   ipcMain.handle('flashcards:review', (_event, id, rating) => serializeFlashcardWrite(async () => presentFlashcardResult(await reviewFlashcard(flashcardsPath(), id, rating))));

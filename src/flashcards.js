@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { defaultStudyState, normalizeStudyState, scheduleReview } = require('./spaced-repetition');
+const { sanitizeUsage, usageKey, needsUsageReview } = require('./vocabulary-usage');
 
 function clean(value) {
   return String(value || '').trim();
@@ -29,6 +30,7 @@ function mergeDuplicateCards(cards) {
     if (index < 0) { merged.push(card); continue; }
     const pair = [merged[index], card].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
     const [first, second] = pair;
+    const usage = sanitizeUsage(first.usage) || sanitizeUsage(second.usage);
     const firstStudy = normalizeStudyState(first.study);
     const secondStudy = normalizeStudyState(second.study);
     const latestStudy = String(firstStudy.lastReviewedAt || '') >= String(secondStudy.lastReviewedAt || '') ? firstStudy : secondStudy;
@@ -43,6 +45,8 @@ function mergeDuplicateCards(cards) {
       nativeScript: first.nativeScript || second.nativeScript || '',
       romanization: first.romanization || second.romanization || '',
       meaning: first.meaning || second.meaning || '',
+      usage,
+      usageAcknowledgedKey: [first, second].find((item) => item.usageAcknowledgedKey === usageKey(usage))?.usageAcknowledgedKey || '',
       updatedAt: [first.updatedAt, second.updatedAt, first.createdAt, second.createdAt].filter(Boolean).sort().at(-1) || null,
       mergedIds: [...new Set([second.id, ...(first.mergedIds || []), ...(second.mergedIds || [])])].filter((id) => id && id !== first.id),
       wordAliases: [...new Set([first.word, second.word, ...(first.wordAliases || []), ...(second.wordAliases || [])].filter(Boolean))],
@@ -183,6 +187,7 @@ async function upsertFlashcard(filePath, input) {
     contexts,
     wordGlosses: incomingWordGlosses.length ? incomingWordGlosses : (existing?.wordGlosses || []),
     examples: incomingExamples.length ? incomingExamples : (existing?.examples || []),
+    usage: sanitizeUsage(input.usage) || sanitizeUsage(existing?.usage),
     study: normalizeStudyState(existing?.study || defaultStudyState()),
   };
   if (existingIndex >= 0) store.cards[existingIndex] = card;
@@ -204,10 +209,31 @@ async function reviewFlashcard(filePath, id, rating, now = Date.now()) {
   const store = await consolidateFlashcards(filePath);
   const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
   if (!card) throw new Error('Flashcard not found.');
+  if (needsUsageReview(card)) throw new Error('Read the usage note first, or choose to learn this vocabulary anyway.');
   card.study = scheduleReview(card.study, rating, now);
   card.updatedAt = card.study.lastReviewedAt;
   await writeFlashcards(filePath, store);
   return { card, cards: store.cards };
 }
 
-module.exports = { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, sanitizeExamples, sanitizeWordGlosses, normalizeRomanization, dedupeContexts, sameVocabulary, mergeDuplicateCards, consolidateFlashcards };
+async function updateVocabularyUsage(filePath, id, usage) {
+  const store = await consolidateFlashcards(filePath);
+  const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
+  if (!card) throw new Error('Vocabulary not found.');
+  const normalized = sanitizeUsage(usage);
+  if (!normalized) throw new Error('The usage check returned incomplete guidance. Please try again.');
+  card.usage = normalized;
+  await writeFlashcards(filePath, store);
+  return { card, cards: store.cards };
+}
+
+async function acknowledgeVocabularyUsage(filePath, id, acknowledged) {
+  const store = await consolidateFlashcards(filePath);
+  const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
+  if (!card) throw new Error('Vocabulary not found.');
+  card.usageAcknowledgedKey = acknowledged ? usageKey(card.usage) : '';
+  await writeFlashcards(filePath, store);
+  return { card, cards: store.cards };
+}
+
+module.exports = { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, sanitizeExamples, sanitizeWordGlosses, normalizeRomanization, dedupeContexts, sameVocabulary, mergeDuplicateCards, consolidateFlashcards, updateVocabularyUsage, acknowledgeVocabularyUsage };

@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, normalizeRomanization, consolidateFlashcards, sameVocabulary } = require('../src/flashcards');
+const { acknowledgeVocabularyUsage, updateVocabularyUsage } = require('../src/flashcards');
 
 test('matches a manually entered romanization to the same native word saved from lyrics', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bol-flashcards-'));
@@ -43,6 +44,7 @@ test('consolidates legacy duplicates with a backup while retaining contexts, exa
   const backups = (await fs.readdir(directory)).filter((name) => name.endsWith('.bak'));
   assert.equal(backups.length, 1);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, backups[0]))), original);
+  await acknowledgeVocabularyUsage(file, 'new', true);
   const reviewed = await reviewFlashcard(file, 'new', 'good');
   assert.equal(reviewed.card.id, 'old');
   assert.equal(reviewed.card.study.reviews, 7);
@@ -153,6 +155,7 @@ test('persists review results and deletes cards', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bol-flashcards-'));
   const file = path.join(directory, 'flashcards.json');
   const { card } = await upsertFlashcard(file, { word: 'चलो', meaning: 'let us go', language: 'Hindi' });
+  await acknowledgeVocabularyUsage(file, card.id, true);
   await reviewFlashcard(file, card.id, 'good', Date.parse('2026-11-09T18:00:00.000Z'));
   await reviewFlashcard(file, card.id, 'again', Date.parse('2026-11-09T18:10:00.000Z'));
   let store = await readFlashcards(file);

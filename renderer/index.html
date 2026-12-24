@@ -143,6 +143,7 @@
         <div class="flashcards-tabs" role="tablist">
           <button class="active" id="browseFlashcardsTab" role="tab">Browse</button>
           <button id="studyFlashcardsTab" role="tab">Test yourself</button>
+          <button id="dialogueFlashcardsTab" role="tab">Practice dialogues</button>
         </div>
         <form class="vocabulary-add-form" id="vocabularyAddForm">
           <label><span>Add your own word or phrase</span><input id="vocabularyTextInput" autocomplete="off" placeholder="Type Hindi, Hinglish, or English…" required /></label>
@@ -154,6 +155,7 @@
           <div class="flashcard-detail" id="flashcardDetail"></div>
         </section>
         <section class="study-view" id="flashcardsStudyView" hidden></section>
+        <section class="dialogue-view" id="flashcardsDialogueView" hidden></section>
       </div>
     </dialog>
 
@@ -183,6 +185,7 @@
       </form>
     </dialog>
     <script src="lyrics-search.js"></script>
+    <script src="../src/vocabulary-usage.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

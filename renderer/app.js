@@ -5,7 +5,7 @@ const elements = Object.fromEntries([
   'modelInput','apiKeyHelp','homeButton','previousButton','playPauseButton','nextButton','repeatButton',
   'flashcardsButton','flashcardCount','flashcardsDialog','flashcardsCloseButton','browseFlashcardsTab','studyFlashcardsTab',
   'historyButton','historyPopover','historyList','alternateLyricsButton',
-  'flashcardsBrowseView','flashcardsStudyView','flashcardsList','flashcardDetail','vocabularyAddForm','vocabularyTextInput','vocabularyLanguageInput','vocabularyAddButton',
+  'flashcardsBrowseView','flashcardsStudyView','flashcardsList','flashcardDetail','vocabularyAddForm','vocabularyTextInput','vocabularyLanguageInput','vocabularyAddButton','dialogueFlashcardsTab','flashcardsDialogueView',
 ].map((id) => [id, document.getElementById(id)]));
 
 const state = {
@@ -22,6 +22,9 @@ const state = {
   coachMode: 'coach', coachIndex: -1, coachPinned: false,
   chats: {}, chatSending: false, chatError: '',
   vocabularyChats: {}, vocabularyChatOpen: false, vocabularyChatRequests: new Map(),
+  vocabularyUsageRequests: new Map(),
+  practiceDialogue: null, dialogueGenerating: false, dialogueError: '', dialogueIncludeAcknowledged: false, dialogueRomanization: true, dialogueEnglish: true,
+  dialogueGlossesLoading: false, dialogueGlossesError: '',
   recentTracks: [], historyPlaying: false,
 };
 let spotifyPollTimer = null;
@@ -392,7 +395,7 @@ async function saveVocabularyItem(payload, button) {
       state.selectedFlashcardId = result.card.id;
       renderFlashcards();
       updateFlashcardCount();
-      showToast(`Daily examples added for ${result.card.nativeScript || result.card.word}`);
+      showToast(VocabularyUsage.usageNeedsWarning(result.card.usage) ? 'Saved · check the usage note in your vocabulary before practicing.' : `Daily examples added for ${result.card.nativeScript || result.card.word}`);
     }
     return saved.card;
   } catch (error) {
@@ -479,14 +482,17 @@ function renderFlashcardDetail(card) {
     elements.flashcardDetail.innerHTML = flashcardEmptyHTML();
     return;
   }
+  if (state.flashcardMode === 'browse') ensureVocabularyUsage(card);
   const contexts = (card.contexts || []).map((context, index) => `<button type="button" class="context-card" data-source-index="${index}" title="Go to this song"><span class="context-card-copy"><p>${escapeHTML(context.text)}</p><em>${escapeHTML(context.translation)}</em><small>${escapeHTML([context.songTitle, context.artist].filter(Boolean).join(' · '))}</small></span><span class="context-card-action">Go to song&nbsp; →</span></button>`).join('');
   const examples = (card.examples || []).map((example) => `<div class="example-card"><p>${glossedWordsHTML(example.text, example, 'lyric-word example-word')}</p><em class="example-romanization">${escapeHTML(lowercaseRomanization(example.romanization))}</em><em>${escapeHTML(example.translation)}</em></div>`).join('');
   const glossStatus = examplesNeedGlosses(card) ? '<span class="example-gloss-status">Adding hover meanings to each word…</span>' : '';
   const itemLabel = card.kind === 'phrase' ? 'phrase' : 'word';
   elements.flashcardDetail.innerHTML = `<div class="flashcard-detail-header"><div><small class="vocabulary-kind">${itemLabel}</small><h3>${escapeHTML(card.nativeScript || card.word)}</h3><p class="flashcard-romanization">${escapeHTML(lowercaseRomanization(card.romanization))}</p><p class="flashcard-meaning">${escapeHTML(card.meaning)}</p></div><button class="delete-card-button" data-delete-card="${escapeHTML(card.id)}">Remove ${itemLabel}</button></div>
+    ${vocabularyUsageHTML(card)}
     <button class="vocabulary-ask-button" type="button">✦ Ask about this ${itemLabel}</button>
     <div class="flashcard-section"><small>WHERE YOU HEARD IT</small>${contexts || '<div class="context-card"><p>No source phrase saved.</p></div>'}</div>
-    <div class="flashcard-section"><small>EVERYDAY CONVERSATION</small>${glossStatus}${examples || `<button class="retry-examples" data-retry-card="${escapeHTML(card.id)}">Generate daily examples</button>`}</div>`;
+    <div class="flashcard-section"><small>${card.usage?.suitability === 'everyday' ? 'EVERYDAY CONVERSATION' : 'EXAMPLES IN CONTEXT'}</small>${glossStatus}${examples || `<button class="retry-examples" data-retry-card="${escapeHTML(card.id)}">Generate examples</button>`}</div>`;
+  attachVocabularyUsageActions(elements.flashcardDetail, card);
   elements.flashcardDetail.querySelector('[data-delete-card]')?.addEventListener('click', () => removeFlashcard(card.id));
   elements.flashcardDetail.querySelector('.vocabulary-ask-button').addEventListener('click', () => {
     state.vocabularyChatOpen = true;
@@ -497,6 +503,54 @@ function renderFlashcardDetail(card) {
     button.addEventListener('click', () => goToSavedSource(card.contexts[Number(button.dataset.sourceIndex)]));
   }
   ensureExampleGlosses(card);
+}
+
+async function ensureVocabularyUsage(card, retry = false) {
+  if (VocabularyUsage.sanitizeUsage(card.usage)) return;
+  if (state.vocabularyUsageRequests.has(card.id) && !retry) return;
+  state.vocabularyUsageRequests.set(card.id, { loading: true });
+  try {
+    const result = await window.bol.checkVocabularyUsage(card.id);
+    state.flashcards = result.cards;
+    state.vocabularyUsageRequests.delete(card.id);
+  } catch (error) {
+    state.vocabularyUsageRequests.set(card.id, { error: String(error.message || 'Usage check failed.').replace(/^Error invoking remote method '[^']+': Error:\s*/, '') });
+  }
+  if (elements.flashcardsDialog.open) renderFlashcards();
+}
+
+function vocabularyUsageHTML(card) {
+  const usage = VocabularyUsage.sanitizeUsage(card.usage);
+  const acknowledged = VocabularyUsage.usageAcknowledged(card);
+  if (!usage) {
+    const request = state.vocabularyUsageRequests.get(card.id);
+    if (acknowledged) return '<div class="vocabulary-usage-summary">Learning by choice · usage not checked <button type="button" data-usage-restore>Check usage</button></div>';
+    return `<div class="vocabulary-usage pending" role="status"><strong>${request?.error ? 'Usage hasn’t been checked' : 'Checking everyday usage…'}</strong>${request?.error ? `<p>${escapeHTML(request.error)}</p><div class="usage-actions"><button type="button" data-usage-retry>Try again</button><button type="button" data-usage-accept>I want to learn this anyway</button></div>` : '<p>Checking whether this saved meaning sounds natural in everyday conversation.</p>'}</div>`;
+  }
+  const warning = VocabularyUsage.usageNeedsWarning(usage);
+  if (warning && acknowledged) return '<div class="vocabulary-usage-summary">Usage note dismissed · learning by choice <button type="button" data-usage-restore>Show usage note</button></div>';
+  const title = { everyday: 'Everyday usage', context_dependent: 'Usage depends on context', not_everyday: 'Not a neutral everyday choice', uncertain: 'Everyday usage is uncertain' }[usage.suitability];
+  const alternative = usage.alternative.nativeScript ? `<div class="usage-alternative"><small>EVERYDAY ALTERNATIVE</small><p>${escapeHTML(usage.alternative.nativeScript)}</p><em>${escapeHTML(usage.alternative.romanization)}</em><span>${escapeHTML(usage.alternative.translation)}</span></div>` : '';
+  return `<div class="vocabulary-usage ${warning ? 'warning' : 'everyday'}"><strong>${escapeHTML(title)}</strong><small class="usage-register">${escapeHTML(usage.register)}</small><p>${escapeHTML(usage.note)}</p>${alternative}${warning ? '<div class="usage-actions"><button type="button" data-usage-accept>I want to learn this anyway</button></div>' : ''}</div>`;
+}
+
+function attachVocabularyUsageActions(container, card) {
+  for (const [selector, acknowledged] of [['[data-usage-accept]', true], ['[data-usage-restore]', false]]) {
+    container.querySelector(selector)?.addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const result = await window.bol.acknowledgeVocabularyUsage(card.id, acknowledged);
+        state.flashcards = result.cards;
+        if (!acknowledged && !card.usage) state.vocabularyUsageRequests.delete(card.id);
+        renderFlashcards();
+      } catch (error) { button.disabled = false; showToast(error.message); }
+    });
+  }
+  container.querySelector('[data-usage-retry]')?.addEventListener('click', () => {
+    ensureVocabularyUsage(card, true);
+    renderFlashcards();
+  });
 }
 
 const vocabularyChatStorageKey = 'bol:vocabulary-chats:v1';
@@ -613,7 +667,7 @@ function renderFlashcards() {
     return;
   }
   if (!state.flashcards.some((card) => card.id === state.selectedFlashcardId)) state.selectedFlashcardId = state.flashcards[0].id;
-  elements.flashcardsList.innerHTML = state.flashcards.map((card) => `<button class="flashcard-list-item ${card.id === state.selectedFlashcardId ? 'active' : ''}" data-card-id="${escapeHTML(card.id)}"><strong>${escapeHTML(card.nativeScript || card.word)}</strong><span>${escapeHTML(lowercaseRomanization(card.romanization))}${card.romanization && card.meaning ? ' · ' : ''}${escapeHTML(card.meaning)}</span><small>${escapeHTML(card.language)} · ${card.kind === 'phrase' ? 'phrase' : 'word'}</small></button>`).join('');
+  elements.flashcardsList.innerHTML = state.flashcards.map((card) => `<button class="flashcard-list-item ${card.id === state.selectedFlashcardId ? 'active' : ''}" data-card-id="${escapeHTML(card.id)}"><strong>${escapeHTML(card.nativeScript || card.word)}</strong><span>${escapeHTML(lowercaseRomanization(card.romanization))}${card.romanization && card.meaning ? ' · ' : ''}${escapeHTML(card.meaning)}</span><small>${escapeHTML(card.language)} · ${card.kind === 'phrase' ? 'phrase' : 'word'}${VocabularyUsage.usageNeedsWarning(card.usage) ? ' · usage note' : ''}</small></button>`).join('');
   for (const button of elements.flashcardsList.querySelectorAll('[data-card-id]')) {
     button.addEventListener('click', () => {
       state.selectedFlashcardId = button.dataset.cardId;
@@ -622,6 +676,7 @@ function renderFlashcards() {
   }
   renderFlashcardDetail(state.flashcards.find((card) => card.id === state.selectedFlashcardId));
   renderStudyView();
+  if (state.flashcardMode === 'dialogue') renderDialogueView();
 }
 
 async function removeFlashcard(id) {
@@ -698,6 +753,7 @@ async function rateStudyCard(rating) {
 }
 
 function renderStudyView() {
+  if (state.flashcardMode !== 'study') return;
   if (!state.flashcards.length) {
     elements.flashcardsStudyView.innerHTML = flashcardEmptyHTML();
     return;
@@ -712,6 +768,13 @@ function renderStudyView() {
   }
   const card = due.find((item) => item.id === state.currentStudyCardId) || due[0];
   state.currentStudyCardId = card.id;
+  if (VocabularyUsage.needsUsageReview(card)) {
+    ensureVocabularyUsage(card);
+    elements.flashcardsStudyView.innerHTML = `<div class="study-card"><span class="study-progress">BEFORE YOU PRACTICE</span><h3>${escapeHTML(card.nativeScript || card.word)}</h3><p class="study-prompt">${escapeHTML(card.meaning)}</p>${vocabularyUsageHTML(card)}<button type="button" class="usage-back">Back to vocabulary</button></div>`;
+    attachVocabularyUsageActions(elements.flashcardsStudyView, card);
+    elements.flashcardsStudyView.querySelector('.usage-back').addEventListener('click', () => { state.selectedFlashcardId = card.id; setFlashcardMode('browse'); renderFlashcards(); });
+    return;
+  }
   const source = card.contexts?.[0];
   const intervals = card.ratingIntervals || { again: '1m', hard: '6m', good: '10m', easy: '4d' };
   const ratingButton = (rating, label) => `<button class="rating-answer ${rating}-answer" data-study-rating="${rating}"><small>${escapeHTML(intervals[rating])}</small><span>${label}</span></button>`;
@@ -762,10 +825,89 @@ function setFlashcardMode(mode) {
   state.flashcardMode = mode;
   elements.browseFlashcardsTab.classList.toggle('active', mode === 'browse');
   elements.studyFlashcardsTab.classList.toggle('active', mode === 'study');
+  elements.dialogueFlashcardsTab.classList.toggle('active', mode === 'dialogue');
+  for (const [tab, tabMode] of [[elements.browseFlashcardsTab, 'browse'], [elements.studyFlashcardsTab, 'study'], [elements.dialogueFlashcardsTab, 'dialogue']]) tab.setAttribute('aria-selected', String(mode === tabMode));
   elements.flashcardsBrowseView.hidden = mode !== 'browse';
   elements.flashcardsStudyView.hidden = mode !== 'study';
+  elements.flashcardsDialogueView.hidden = mode !== 'dialogue';
   elements.vocabularyAddForm.hidden = mode !== 'browse';
   if (mode === 'study') renderStudyView();
+  if (mode === 'dialogue') renderDialogueView();
+  if (mode === 'browse') renderFlashcards();
+}
+
+const dialogueStorageKey = 'bol:dialogue-practice:v1';
+
+function dialogueTurnHTML(turn) {
+  const render = (text) => glossedWordsHTML(text, turn, 'lyric-word dialogue-word');
+  const forms = [...new Set((turn.vocabularyUses || []).map((use) => use.form).filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!forms.length) return render(turn.nativeScript);
+  const pattern = new RegExp(forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gu');
+  let html = '', previous = 0;
+  for (const match of turn.nativeScript.matchAll(pattern)) {
+    html += render(turn.nativeScript.slice(previous, match.index)) + `<mark>${render(match[0])}</mark>`;
+    previous = match.index + match[0].length;
+  }
+  return html + render(turn.nativeScript.slice(previous));
+}
+
+function renderDialogueView() {
+  const dialogue = state.practiceDialogue;
+  const language = state.settings.targetLanguage || 'Hindi';
+  const matchesLanguage = dialogue && dialogue.language?.toLowerCase() === language.toLowerCase();
+  if (matchesLanguage && dialogue.turns.some((turn) => !turn.wordGlosses?.length) && !state.dialogueGlossesLoading && !state.dialogueGlossesError) ensureDialogueGlosses();
+  const turns = matchesLanguage ? dialogue.turns.map((turn) => `<article class="dialogue-turn"><small>${escapeHTML(turn.speaker)}</small><p>${dialogueTurnHTML(turn)}</p>${state.dialogueRomanization ? `<em>${escapeHTML(turn.romanization)}</em>` : ''}${state.dialogueEnglish ? `<span>${escapeHTML(turn.translation)}</span>` : ''}</article>`).join('') : '';
+  const used = matchesLanguage ? dialogue.vocabulary.filter((item) => item.used) : [];
+  const unused = matchesLanguage ? dialogue.vocabulary.filter((item) => !item.used) : [];
+  elements.flashcardsDialogueView.innerHTML = `<div class="dialogue-toolbar"><div><h3>Practice a real conversation</h3><p>Random saved vocabulary, woven into a short ${escapeHTML(language)} dialogue. Read both parts aloud.</p></div><button type="button" id="generateDialogueButton" ${state.dialogueGenerating ? 'disabled' : ''}>${state.dialogueGenerating ? 'Generating…' : matchesLanguage ? 'Generate another dialogue' : 'Generate dialogue'}</button></div>
+    <div class="dialogue-options"><label><input type="checkbox" id="dialogueIncludeNotes" ${state.dialogueIncludeAcknowledged ? 'checked' : ''} ${state.dialogueGenerating ? 'disabled' : ''}> Include vocabulary whose usage warnings I’ve dismissed</label><label><input type="checkbox" id="dialogueRomanization" ${state.dialogueRomanization ? 'checked' : ''}> Romanization</label><label><input type="checkbox" id="dialogueEnglish" ${state.dialogueEnglish ? 'checked' : ''}> English</label></div>
+    ${state.dialogueGenerating ? '<p class="dialogue-status" role="status">Checking usage and writing a conversation with up to six random saved words or phrases…</p>' : ''}
+    ${state.dialogueError ? `<p class="dialogue-error" role="alert">${escapeHTML(state.dialogueError)}</p>` : ''}
+    ${state.dialogueGlossesLoading ? '<p class="dialogue-status" role="status">Adding pronunciation and meaning hovers to every word…</p>' : ''}
+    ${state.dialogueGlossesError ? `<p class="dialogue-error" role="alert">${escapeHTML(state.dialogueGlossesError)} <button type="button" id="retryDialogueGlosses">Retry word hovers</button></p>` : ''}
+    ${matchesLanguage ? `<div class="dialogue-passage"><header><h3>${escapeHTML(dialogue.title)}</h3><p>${escapeHTML(dialogue.setting)}</p><div class="dialogue-vocabulary">${used.map((item) => `<span title="${escapeHTML(item.meaning)}">${escapeHTML(item.nativeScript)} · ${escapeHTML(item.romanization)}</span>`).join('')}</div></header>${turns}${unused.length ? `<p class="dialogue-unused">Left out to keep this scene natural: ${unused.map((item) => escapeHTML(item.nativeScript)).join(', ')}.</p>` : ''}<small class="dialogue-saved">Saved on this Mac. Generate again for a new scene and word selection.</small></div>` : '<div class="dialogue-empty"><h3>Put your vocabulary into conversation</h3><p>Generate a dialogue between two people in an everyday situation. Saved vocabulary is highlighted, with pronunciation and translation alongside it.</p></div>'}`;
+  elements.flashcardsDialogueView.querySelector('#generateDialogueButton').addEventListener('click', generatePracticeDialogue);
+  elements.flashcardsDialogueView.querySelector('#retryDialogueGlosses')?.addEventListener('click', () => { state.dialogueGlossesError = ''; ensureDialogueGlosses(); renderDialogueView(); });
+  for (const [id, property] of [['dialogueIncludeNotes', 'dialogueIncludeAcknowledged'], ['dialogueRomanization', 'dialogueRomanization'], ['dialogueEnglish', 'dialogueEnglish']]) {
+    elements.flashcardsDialogueView.querySelector(`#${id}`).addEventListener('change', (event) => { state[property] = event.target.checked; renderDialogueView(); });
+  }
+}
+
+async function ensureDialogueGlosses() {
+  if (state.dialogueGlossesLoading || !state.practiceDialogue) return;
+  const original = state.practiceDialogue;
+  state.dialogueGlossesLoading = true;
+  try {
+    const dialogue = await window.bol.addDialogueGlosses(original);
+    if (state.practiceDialogue === original) {
+      state.practiceDialogue = dialogue;
+      try { localStorage.setItem(dialogueStorageKey, JSON.stringify(dialogue)); } catch { /* Retain the passage this session. */ }
+    }
+  } catch (error) {
+    if (state.practiceDialogue === original) state.dialogueGlossesError = String(error.message || 'Could not add word hovers.').replace(/^Error invoking remote method '[^']+': Error:\s*/, '');
+  } finally {
+    state.dialogueGlossesLoading = false;
+    if (state.flashcardMode === 'dialogue') renderDialogueView();
+  }
+}
+
+async function generatePracticeDialogue() {
+  if (state.dialogueGenerating) return;
+  state.dialogueGenerating = true;
+  state.dialogueError = '';
+  renderDialogueView();
+  try {
+    const { cards, ...dialogue } = await window.bol.generateVocabularyDialogue({ includeAcknowledged: state.dialogueIncludeAcknowledged });
+    state.flashcards = cards;
+    state.practiceDialogue = dialogue;
+    state.dialogueGlossesError = '';
+    try { localStorage.setItem(dialogueStorageKey, JSON.stringify(dialogue)); } catch { /* Keep the current passage in this session. */ }
+  } catch (error) {
+    state.dialogueError = String(error.message || 'Could not generate a dialogue.').replace(/^Error invoking remote method '[^']+': Error:\s*/, '');
+  } finally {
+    state.dialogueGenerating = false;
+    if (state.flashcardMode === 'dialogue') renderDialogueView();
+  }
 }
 
 async function openFlashcards() {
@@ -803,7 +945,7 @@ async function addOwnVocabulary(event) {
     state.selectedFlashcardId = result.card.id;
     elements.vocabularyTextInput.value = '';
     renderFlashcards();
-    showToast(result.created ? `${result.card.kind === 'phrase' ? 'Phrase' : 'Word'} saved with daily examples` : 'Already saved · vocabulary updated');
+    showToast(VocabularyUsage.usageNeedsWarning(result.card.usage) ? 'Saved · check the usage note before practicing.' : result.created ? `${result.card.kind === 'phrase' ? 'Phrase' : 'Word'} saved with daily examples` : 'Already saved · vocabulary updated');
   } catch (error) {
     showToast(String(error.message || 'Could not add this vocabulary.').replace(/^Error invoking remote method '[^']+': Error:\s*/, ''), 5000);
   } finally {
@@ -1584,6 +1726,7 @@ elements.flashcardsButton.addEventListener('click', openFlashcards);
 elements.flashcardsCloseButton.addEventListener('click', () => elements.flashcardsDialog.close());
 elements.browseFlashcardsTab.addEventListener('click', () => setFlashcardMode('browse'));
 elements.studyFlashcardsTab.addEventListener('click', () => setFlashcardMode('study'));
+elements.dialogueFlashcardsTab.addEventListener('click', () => setFlashcardMode('dialogue'));
 elements.vocabularyAddForm.addEventListener('submit', addOwnVocabulary);
 for (const dialog of [elements.flashcardsDialog, elements.settingsDialog]) {
   dialog.addEventListener('click', (event) => {
@@ -1704,6 +1847,10 @@ elements.settingsForm.addEventListener('submit', async (event) => {
 
 async function init() {
   state.chats = loadChats();
+  try {
+    const dialogue = JSON.parse(localStorage.getItem(dialogueStorageKey) || 'null');
+    if (dialogue && Array.isArray(dialogue.turns) && Array.isArray(dialogue.vocabulary)) state.practiceDialogue = dialogue;
+  } catch { state.practiceDialogue = null; }
   try {
     const saved = JSON.parse(localStorage.getItem(vocabularyChatStorageKey) || '{}');
     state.vocabularyChats = Object.fromEntries(Object.entries(saved || {}).filter(([, chat]) => Array.isArray(chat?.messages) && typeof chat.draft === 'string'));

@@ -81,16 +81,49 @@ const glossCorrectionSchema = {
   },
 };
 
+const vocabularyUsageSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['suitability', 'register', 'note', 'alternative'],
+  properties: {
+    suitability: { type: 'string', enum: ['everyday', 'context_dependent', 'not_everyday', 'uncertain'] },
+    register: { type: 'string', enum: ['common', 'casual', 'contextual', 'poetic', 'formal', 'uncommon', 'archaic', 'regional', 'uncertain'] },
+    note: { type: 'string' },
+    alternative: {
+      type: 'object', additionalProperties: false, required: ['nativeScript', 'romanization', 'translation'],
+      properties: { nativeScript: { type: 'string' }, romanization: { type: 'string' }, translation: { type: 'string' } },
+    },
+  },
+};
+
+const vocabularyUsageInstructions = `Assess the saved word or phrase FOR ITS EXACT SAVED MEANING and source usage, for a beginner prioritizing neutral, natural daily conversation. A dictionary synonym or a word being widely understood is not enough to recommend it as an everyday default. Compare the saved item with the most neutral spoken equivalent for that same meaning. Reserve everyday for an unmarked default that needs no register caveat; use context_dependent whenever the learner needs a caveat about literary, intimate, formal, regional, or restricted-collocation usage, even if some everyday expressions with the item are natural. If your note qualifies the WORD ITSELF as slightly literary/formal/intimate in this sense, the suitability MUST be context_dependent, not everyday. For a broad English gloss, do not treat all synonyms as equally interchangeable. Do not copy a whole lyric's poetic register onto an ordinary word; assess the particular word and meaning. Use not_everyday for genuinely poetic, archaic, or uncommon wording, and uncertain when you cannot reliably judge. Never invent frequency statistics or blanket bans. Urdu or Persian/Arabic origin alone does not make a Hindi word uncommon. In a concise English note explain whether a beginner should use this as a default for the saved meaning, relevant ordinary contexts, and any limits or uncertainty. Put target-language wording only in the alternative's nativeScript, lowercase romanization and English translation. Provide a safer everyday equivalent whenever you recommend a different neutral default; otherwise leave all three alternative fields empty. Do not silently replace the saved word. Before returning, verify that your suitability, register, note and alternative all agree.`;
+
+const dialogueSchema = {
+  type: 'object', additionalProperties: false, required: ['title', 'setting', 'turns'],
+  properties: {
+    title: { type: 'string' }, setting: { type: 'string' },
+    turns: { type: 'array', minItems: 6, maxItems: 14, items: {
+      type: 'object', additionalProperties: false,
+      required: ['speaker', 'nativeScript', 'romanization', 'translation', 'vocabularyUses', 'wordGlosses'],
+      properties: {
+        speaker: { type: 'string' }, nativeScript: { type: 'string' }, romanization: { type: 'string' }, translation: { type: 'string' },
+        vocabularyUses: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['cardId', 'form'], properties: { cardId: { type: 'string' }, form: { type: 'string' } } } },
+        wordGlosses: wordGlossSchema,
+      },
+    } },
+  },
+};
+
 const flashcardExamplesSchema = {
   type: 'object',
   additionalProperties: false,
-  required: ['nativeScript', 'romanization', 'meaning', 'language', 'wordGlosses', 'examples'],
+  required: ['nativeScript', 'romanization', 'meaning', 'language', 'wordGlosses', 'examples', 'usage'],
   properties: {
     nativeScript: { type: 'string' },
     romanization: { type: 'string' },
     meaning: { type: 'string' },
     language: { type: 'string' },
     wordGlosses: wordGlossSchema,
+    usage: vocabularyUsageSchema,
     examples: {
       type: 'array',
       minItems: 3,
@@ -466,7 +499,7 @@ function createCoach({ apiKey, model, targetLanguage }) {
       let generated = await requestStructured({
         apiKey,
         model,
-        instructions: `You are creating a saved-vocabulary card for an adult learning ${targetLanguage || card.language || 'Hindi'} for real daily conversation. The saved item may be a single word or a complete phrase, and it may be supplied in native script, Latin-script transliteration, or English. Return nativeScript as the natural ${targetLanguage || card.language || 'target-language'} word or phrase in its normal native script (Devanagari for Hindi). If the input is English, translate it into a natural everyday expression rather than transliterating the English. Return a readable Latin-script romanization of the full item, its concise natural English meaning, and the canonical short language name. Romanization must be entirely lowercase, including its first word. In wordGlosses, cover every lexical word in nativeScript with its exact surface form, lowercase romanization, and short contextual English meaning. Write exactly three short, distinct example sentences that someone would genuinely say in ordinary life. Avoid song lyrics, poetry, archaic language, textbook contrivances, and unnatural repetition. Each example must naturally use the saved item or a grammatically appropriate inflected variation. Return each example in native script, an entirely lowercase Latin-script romanization, and concise natural English. In each example's wordGlosses, cover every lexical word in that example with its exact surface form, lowercase romanization, and short contextual English meaning. Never combine multiple source words into one gloss. Do not add explanations.`,
+        instructions: `Create a saved-vocabulary card for an adult learning ${targetLanguage || card.language || 'Hindi'} for real daily conversation. The input may be native script, Latin transliteration, or English. Preserve the supplied target-language word or phrase and its contextual meaning, even if it is poetic; use the usage note to explain its limits. Only translate an English input into a natural target-language expression. Return complete nativeScript (Devanagari for Hindi), entirely lowercase readable Latin romanization, concise English meaning, and the canonical short language name. Cover every individual lexical word in nativeScript with an exact surface-word gloss, lowercase romanization and contextual English meaning. Write exactly three distinct, short examples using the item or a grammatical inflection, in situations where it would actually be natural. Do not force a poetic or formal item into casual daily speech or imply that such examples make it a neutral everyday choice. Return each example in native script, lowercase romanization and English, with a separate gloss for every lexical word; never combine multiple words into one gloss. Avoid copied song lyrics and contrived repetition. ${vocabularyUsageInstructions}`,
         input: {
           kind: card.kind || 'word',
           word: card.word,
@@ -478,7 +511,7 @@ function createCoach({ apiKey, model, targetLanguage }) {
         },
         name: 'flashcard_conversation_examples',
         schema: flashcardExamplesSchema,
-        maxOutputTokens: 2200,
+        maxOutputTokens: 2600,
       });
       const missing = findMissingExampleGlosses(generated.examples);
       if (missing.length) {
@@ -495,10 +528,40 @@ function createCoach({ apiKey, model, targetLanguage }) {
       }
       return generated;
     },
+    async assessVocabularyUsage(card) {
+      return requestStructured({
+        apiKey, model,
+        instructions: vocabularyUsageInstructions,
+        input: { word: card.word, nativeScript: card.nativeScript || '', romanization: card.romanization || '', meaning: card.meaning || '', language: card.language || targetLanguage, kind: card.kind || 'word', sources: (card.contexts || []).slice(0, 3).map(({ text, translation }) => ({ text, translation })) },
+        name: 'vocabulary_usage', schema: vocabularyUsageSchema, maxOutputTokens: 650,
+      });
+    },
+    async generateVocabularyDialogue(cards) {
+      const dialogue = await requestStructured({
+        apiKey, model,
+        instructions: `Write a coherent beginner-friendly ${targetLanguage || 'Hindi'} practice dialogue for real everyday conversation. Examine the supplied saved vocabulary BEFORE choosing a concrete ordinary scene that fits several items, such as meeting a friend, shopping, sharing a meal, or checking on someone. Use two named speakers and 8–12 short turns (minimum 6, maximum 14), roughly 100–150 target-language words. Each reply must respond meaningfully to the previous turn: introduce the relevant action before a command or objection, keep the situation consistent, and avoid unnatural literal translations or unsupported references. Use several supplied items naturally with correct grammar and agreement, preserving their saved meanings. Do not force an awkward lyric phrase into conversation just to include it; leave it unused instead. Respect every usage note even for deliberately included poetic or formal vocabulary. For each turn return native script (Devanagari for Hindi), complete LOWERCASE Latin romanization and natural English translation. Supply wordGlosses for EVERY individual lexical token in that turn, including names, pronouns, particles, short auxiliaries and code-switched English: exact surface word without punctuation, lowercase romanization, concise contextual English meaning. Never combine words in a gloss. In vocabularyUses identify EVERY supplied item actually used, including helper words that also occur inside a longer saved phrase, with its exact cardId and exact surface form from that turn. Never invent IDs. Prefer concrete useful speech over poetry, contrived repetition or disconnected examples. Keep each speaker's style and address forms consistent. Title and setting are concise English; speaker is just a name. Before returning, check the naturalness and grammatical correctness of the whole exchange, that every word has a gloss, and that vocabulary references match the actual turns.`,
+        input: { vocabulary: cards.map(({ id, word, nativeScript, romanization, meaning, usage }) => ({ cardId: id, text: nativeScript || word, romanization, meaning, usage })) },
+        name: 'saved_vocabulary_dialogue', schema: dialogueSchema, maxOutputTokens: 6000,
+      });
+      return this.addDialogueGlosses(dialogue);
+    },
+    async addDialogueGlosses(dialogue) {
+      const examples = dialogue.turns.map((turn) => ({ ...turn, text: turn.nativeScript }));
+      const missing = findMissingExampleGlosses(examples);
+      if (!missing.length) return dialogue;
+      const correction = await requestStructured({
+        apiKey, model,
+        instructions: `Supply a separate contextual English gloss and lowercase Latin romanization for every requested ${targetLanguage || 'Hindi'} word in each dialogue turn. Copy the exact source word without punctuation. Include names, short pronouns, particles and helper verbs. Never combine words or change the dialogue.`,
+        input: { examples: missing }, name: 'dialogue_word_glosses', schema: exampleGlossCorrectionSchema, maxOutputTokens: 5000,
+      });
+      const repaired = mergeExampleGlossCorrections({ examples }, correction).examples;
+      if (findMissingExampleGlosses(repaired).length) throw new Error('Some word meanings were missing. Please retry adding word hovers.');
+      return { ...dialogue, turns: dialogue.turns.map((turn, index) => ({ ...turn, wordGlosses: repaired[index].wordGlosses })) };
+    },
     async answerVocabularyQuestion({ card, history, question }) {
       return this.answerLyricQuestion({
         focus: { text: card.nativeScript || card.word, nativeScript: card.nativeScript || card.word, romanization: card.romanization || '', translation: card.meaning || '', language: card.language || targetLanguage },
-        vocabulary: { kind: card.kind || 'word', contexts: card.contexts || [], examples: card.examples || [] },
+        vocabulary: { kind: card.kind || 'word', contexts: card.contexts || [], examples: card.examples || [], usage: card.usage || null },
         history, question,
       });
     },
@@ -660,4 +723,4 @@ function extractOutputText(response) {
     .join('');
 }
 
-module.exports = { createCoach, analysisSchema, translationSchema, flashcardExamplesSchema, lyricChatSchema, trimChatHistory, extractOutputText, extractCompleteArrayObjects, planAnalysis, analysisLineKey, lexicalWords, findIncompleteAnalysisLines, findMissingGlosses, mergeGlossCorrections, findMissingExampleGlosses, mergeExampleGlossCorrections, reconcileTargetLanguageFits, isTransientAnalysisError, retryTransientAnalysis };
+module.exports = { createCoach, analysisSchema, translationSchema, flashcardExamplesSchema, vocabularyUsageSchema, lyricChatSchema, trimChatHistory, extractOutputText, extractCompleteArrayObjects, planAnalysis, analysisLineKey, lexicalWords, findIncompleteAnalysisLines, findMissingGlosses, mergeGlossCorrections, findMissingExampleGlosses, mergeExampleGlossCorrections, reconcileTargetLanguageFits, isTransientAnalysisError, retryTransientAnalysis };
