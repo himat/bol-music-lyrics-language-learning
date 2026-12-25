@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('bol', {
   askCoach: (payload) => ipcRenderer.invoke('coach:chat', payload),
   listFlashcards: () => ipcRenderer.invoke('flashcards:list'),
   askVocabulary: (payload) => ipcRenderer.invoke('vocabulary:chat', payload),
+  addSourceGlosses: (id) => ipcRenderer.invoke('vocabulary:source-glosses', id),
   checkVocabularyUsage: (id) => ipcRenderer.invoke('vocabulary:usage', id),
   acknowledgeVocabularyUsage: (id, acknowledged) => ipcRenderer.invoke('vocabulary:acknowledge-usage', id, acknowledged),
   generateVocabularyDialogue: (options) => ipcRenderer.invoke('vocabulary:dialogue', options),

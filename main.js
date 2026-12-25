@@ -5,7 +5,7 @@ const { getSpotifyState, controlSpotify, seekSpotify, playSpotifyTrack } = requi
 const { fetchLyrics, fetchAlternateLyrics } = require('./src/lyrics');
 const { createCoach, reconcileTargetLanguageFits, findIncompleteAnalysisLines } = require('./src/coach');
 const { analysisCacheKey, readAnalysisCache, writeAnalysisCache } = require('./src/analysis-cache');
-const { readFlashcards, consolidateFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, updateVocabularyUsage, acknowledgeVocabularyUsage } = require('./src/flashcards');
+const { readFlashcards, consolidateFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, updateVocabularyUsage, acknowledgeVocabularyUsage, updateSourceGlosses } = require('./src/flashcards');
 const { sanitizeUsage } = require('./src/vocabulary-usage');
 const { shuffledVocabulary, eligibleForDialogue, validateDialogue } = require('./src/dialogue-practice');
 const { normalizeStudyState, ratingIntervals } = require('./src/spaced-repetition');
@@ -258,6 +258,14 @@ app.whenReady().then(() => {
     return createCoach({ ...settings, apiKey }).answerVocabularyQuestion({ card, history, question });
   });
   ipcMain.handle('flashcards:save', (_event, payload) => serializeFlashcardWrite(async () => presentFlashcardResult(await upsertFlashcard(flashcardsPath(), payload))));
+  ipcMain.handle('vocabulary:source-glosses', async (_event, id) => {
+    const card = (await readFlashcards(flashcardsPath())).cards.find((item) => item.id === id || item.mergedIds?.includes(id));
+    if (!card) throw new Error('Vocabulary not found.');
+    const settings = await loadSettings();
+    const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to add source lyric word meanings.');
+    const contexts = await createCoach({ ...settings, apiKey }).addSourceGlosses(card.contexts || []);
+    return serializeFlashcardWrite(async () => presentFlashcardResult(await updateSourceGlosses(flashcardsPath(), id, contexts)));
+  });
   ipcMain.handle('flashcards:examples', async (_event, payload) => {
     const settings = await loadSettings();
     const apiKey = apiKeyFor(settings, 'Add an OpenAI API key in Settings to generate conversation examples.');

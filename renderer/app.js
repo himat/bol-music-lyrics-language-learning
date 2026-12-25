@@ -333,6 +333,7 @@ function flashcardPayload(word, context) {
     context: {
       text: context.text || '',
       translation: context.translation || '',
+      wordGlosses: context.wordGlosses || [],
       songTitle: state.track.title || '',
       artist: state.track.artist || '',
       album: state.track.album || '',
@@ -355,6 +356,7 @@ function phrasePayload(text, analysis, context = {}) {
     context: {
       text,
       translation: analysis.translation || '',
+      wordGlosses: analysis.wordGlosses || [],
       songTitle: state.track.title || '',
       artist: state.track.artist || '',
       album: state.track.album || '',
@@ -476,6 +478,8 @@ function ensureExampleGlosses(card) {
   }).finally(() => state.flashcardGenerationKeys.delete(key));
 }
 
+const sourceGlossErrors = new Map();
+
 function renderFlashcardDetail(card) {
   if (card && state.vocabularyChatOpen) { renderVocabularyChat(card); return; }
   if (!card) {
@@ -483,14 +487,14 @@ function renderFlashcardDetail(card) {
     return;
   }
   if (state.flashcardMode === 'browse') ensureVocabularyUsage(card);
-  const contexts = (card.contexts || []).map((context, index) => `<button type="button" class="context-card" data-source-index="${index}" title="Go to this song"><span class="context-card-copy"><p>${escapeHTML(context.text)}</p><em>${escapeHTML(context.translation)}</em><small>${escapeHTML([context.songTitle, context.artist].filter(Boolean).join(' · '))}</small></span><span class="context-card-action">Go to song&nbsp; →</span></button>`).join('');
+  const contexts = (card.contexts || []).map((context, index) => `<button type="button" class="context-card" data-source-index="${index}"><span class="context-card-copy"><p>${glossedWordsHTML(context.text, context, 'lyric-word source-word')}</p><em>${escapeHTML(context.translation)}</em><small>${escapeHTML([context.songTitle, context.artist].filter(Boolean).join(' · '))}</small></span><span class="context-card-action">Go to song&nbsp; →</span></button>`).join('');
   const examples = (card.examples || []).map((example) => `<div class="example-card"><p>${glossedWordsHTML(example.text, example, 'lyric-word example-word')}</p><em class="example-romanization">${escapeHTML(lowercaseRomanization(example.romanization))}</em><em>${escapeHTML(example.translation)}</em></div>`).join('');
   const glossStatus = examplesNeedGlosses(card) ? '<span class="example-gloss-status">Adding hover meanings to each word…</span>' : '';
   const itemLabel = card.kind === 'phrase' ? 'phrase' : 'word';
   elements.flashcardDetail.innerHTML = `<div class="flashcard-detail-header"><div><small class="vocabulary-kind">${itemLabel}</small><h3>${escapeHTML(card.nativeScript || card.word)}</h3><p class="flashcard-romanization">${escapeHTML(lowercaseRomanization(card.romanization))}</p><p class="flashcard-meaning">${escapeHTML(card.meaning)}</p></div><button class="delete-card-button" data-delete-card="${escapeHTML(card.id)}">Remove ${itemLabel}</button></div>
     ${vocabularyUsageHTML(card)}
     <button class="vocabulary-ask-button" type="button">✦ Ask about this ${itemLabel}</button>
-    <div class="flashcard-section"><small>WHERE YOU HEARD IT</small>${contexts || '<div class="context-card"><p>No source phrase saved.</p></div>'}</div>
+    <div class="flashcard-section"><small>WHERE YOU HEARD IT</small>${contexts || '<div class="context-card"><p>No source phrase saved.</p></div>'}${sourceGlossesMissing(card) ? sourceGlossErrors.has(card.id) ? '<button type="button" data-retry-source-glosses>Retry source word meanings</button>' : '<span class="example-gloss-status">Adding hover meanings to source lyrics…</span>' : ''}</div>
     <div class="flashcard-section"><small>${card.usage?.suitability === 'everyday' ? 'EVERYDAY CONVERSATION' : 'EXAMPLES IN CONTEXT'}</small>${glossStatus}${examples || `<button class="retry-examples" data-retry-card="${escapeHTML(card.id)}">Generate examples</button>`}</div>`;
   attachVocabularyUsageActions(elements.flashcardDetail, card);
   elements.flashcardDetail.querySelector('[data-delete-card]')?.addEventListener('click', () => removeFlashcard(card.id));
@@ -499,10 +503,34 @@ function renderFlashcardDetail(card) {
     renderVocabularyChat(card, true);
   });
   elements.flashcardDetail.querySelector('[data-retry-card]')?.addEventListener('click', (event) => retryFlashcardExamples(card, event.currentTarget));
+  elements.flashcardDetail.querySelector('[data-retry-source-glosses]')?.addEventListener('click', () => { sourceGlossErrors.delete(card.id); ensureSourceGlosses(card); renderFlashcardDetail(card); });
   for (const button of elements.flashcardDetail.querySelectorAll('[data-source-index]')) {
     button.addEventListener('click', () => goToSavedSource(card.contexts[Number(button.dataset.sourceIndex)]));
   }
   ensureExampleGlosses(card);
+  ensureSourceGlosses(card);
+}
+
+function sourceGlossesMissing(card) {
+  return (card.contexts || []).some((context) => {
+    const known = new Set((context.wordGlosses || []).map((gloss) => normalizedWord(gloss.word)));
+    return [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(context.text || '')].some(({ segment, isWordLike }) => isWordLike && !known.has(normalizedWord(segment)));
+  });
+}
+
+function ensureSourceGlosses(card) {
+  if (!sourceGlossesMissing(card) || sourceGlossErrors.has(card.id)) return;
+  const key = `source-glosses::${card.id}`;
+  if (state.flashcardGenerationKeys.has(key)) return;
+  state.flashcardGenerationKeys.add(key);
+  window.bol.addSourceGlosses(card.id).then((result) => {
+    state.flashcards = result.cards;
+    if (elements.flashcardsDialog.open) renderFlashcards();
+  }).catch((error) => {
+    sourceGlossErrors.set(card.id, true);
+    showToast(String(error.message || 'Could not add source word meanings.').replace(/^Error invoking remote method '[^']+': Error:\s*/, ''), 5000);
+    if (elements.flashcardsDialog.open) renderFlashcards();
+  }).finally(() => state.flashcardGenerationKeys.delete(key));
 }
 
 async function ensureVocabularyUsage(card, retry = false) {
@@ -1316,6 +1344,7 @@ function selectCoachLine(index, hovered = false) {
   if (quoteContainer) attachCoachWordActions(quoteContainer, {
     text: line.text,
     translation: analysis.translation,
+    wordGlosses: analysis.wordGlosses || [],
     language: analysis.language,
     timeMs: line.timeMs,
     lyricIndex: line.index,
@@ -1324,6 +1353,7 @@ function selectCoachLine(index, hovered = false) {
   if (alternativeContainer) attachCoachWordActions(alternativeContainer, {
     text: analysis.dailyAlternative,
     translation: analysis.dailyAlternativeTranslation,
+    wordGlosses: analysis.dailyAlternativeWordGlosses || [],
     language: state.settings.targetLanguage,
     timeMs: line.timeMs,
     lyricIndex: line.index,

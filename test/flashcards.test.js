@@ -4,7 +4,28 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, normalizeRomanization, consolidateFlashcards, sameVocabulary } = require('../src/flashcards');
-const { acknowledgeVocabularyUsage, updateVocabularyUsage } = require('../src/flashcards');
+const { acknowledgeVocabularyUsage, updateVocabularyUsage, updateSourceGlosses } = require('../src/flashcards');
+
+test('preserves source word hovers on save and deduplication and backfills without replacing other card data', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bol-source-glosses-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'cards.json');
+  const context = { text: 'मेरे हमसफ़र', songTitle: 'Humsafar', artist: 'Artist', translation: 'My companion', spotifyUrl: 'spotify:track:abc123', timeMs: 42000 };
+  const gloss = { word: 'मेरे', romanization: 'mere', meaning: 'my' };
+  const first = await upsertFlashcard(file, { word: 'हमसफ़र', language: 'Hindi', context: { ...context, wordGlosses: [gloss] } });
+  const second = await upsertFlashcard(file, { word: 'हमसफ़र', language: 'Hindi', context });
+  assert.deepEqual(second.card.contexts[0].wordGlosses, [gloss]);
+  const glosses = [gloss, { word: 'हमसफ़र', romanization: 'humsafar', meaning: 'companion' }];
+  const result = await updateSourceGlosses(file, first.card.id, [{ ...context, translation: 'Do not replace the saved translation', wordGlosses: glosses }]);
+  assert.deepEqual(result.card.contexts[0].wordGlosses, glosses);
+  assert.equal(result.card.contexts[0].translation, context.translation);
+  assert.equal(result.card.contexts[0].timeMs, 42000);
+  assert.deepEqual(result.card.study, second.card.study);
+  assert.equal(result.card.word, second.card.word);
+  await deleteFlashcard(file, first.card.id);
+  await assert.rejects(updateSourceGlosses(file, first.card.id, [{ ...context, wordGlosses: glosses }]), /not found/);
+  assert.deepEqual((await readFlashcards(file)).cards, []);
+});
 
 test('matches a manually entered romanization to the same native word saved from lyrics', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bol-flashcards-'));

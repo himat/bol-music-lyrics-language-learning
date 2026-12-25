@@ -567,6 +567,18 @@ function createCoach({ apiKey, model, targetLanguage }) {
       });
       return this.addDialogueGlosses(dialogue);
     },
+    async addSourceGlosses(contexts) {
+      const missing = findMissingExampleGlosses(contexts);
+      if (!missing.length) return contexts;
+      const correction = await requestStructured({
+        apiKey, model,
+        instructions: 'Supply a separate contextual English meaning and lowercase Latin romanization for every requested word in each saved source lyric. Copy each exact surface word without punctuation. Include names, pronouns, particles and helper verbs. Use the supplied translation as context. Never combine words, rewrite, translate or replace the source text.',
+        input: { examples: missing.map((source) => ({ ...source, translation: contexts[source.index].translation || '' })) }, name: 'source_lyric_word_glosses', schema: exampleGlossCorrectionSchema, maxOutputTokens: 5000,
+      });
+      const repaired = mergeExampleGlossCorrections({ examples: contexts }, correction).examples;
+      if (findMissingExampleGlosses(repaired).length || repaired.some((source) => source.wordGlosses.some((gloss) => !gloss.meaning?.trim() || !gloss.romanization?.trim())) || mixedScriptFields(repaired).length) throw new Error('Some source word meanings were missing or malformed. Please retry adding word hovers.');
+      return repaired;
+    },
     async addDialogueGlosses(dialogue) {
       const examples = dialogue.turns.map((turn) => ({ ...turn, text: turn.nativeScript }));
       const missing = findMissingExampleGlosses(examples);

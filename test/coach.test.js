@@ -3,6 +3,29 @@ const assert = require('node:assert/strict');
 const { createCoach, extractOutputText, extractCompleteArrayObjects, planAnalysis, analysisSchema, translationSchema, flashcardExamplesSchema, lyricChatSchema, trimChatHistory, lexicalWords, findMissingGlosses, mergeGlossCorrections, findMissingExampleGlosses, mergeExampleGlossCorrections, reconcileTargetLanguageFits, retryTransientAnalysis } = require('../src/coach');
 const { findIncompleteAnalysisLines } = require('../src/coach');
 
+test('backfills source lyric hovers using contextual translations without rewriting the lyric', async (t) => {
+  const sources = [{ text: 'मेरे हमसफ़र', translation: 'My companion', songTitle: 'Humsafar', wordGlosses: [{ word: 'मेरे', romanization: 'mere', meaning: 'my' }] }];
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    calls += 1;
+    const input = JSON.parse(JSON.parse(options.body).input);
+    assert.deepEqual(input.examples, [{ index: 0, text: sources[0].text, words: ['हमसफ़र'], translation: 'My companion' }]);
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ examples: [{ index: 0, wordGlosses: [{ word: 'हमसफ़र', romanization: 'humsafar', meaning: 'companion' }] }] }) }) };
+  });
+  const coach = createCoach({ apiKey: 'test', targetLanguage: 'Hindi' });
+  const result = await coach.addSourceGlosses(sources);
+  assert.equal(result[0].text, sources[0].text);
+  assert.equal(result[0].songTitle, 'Humsafar');
+  assert.equal(result[0].wordGlosses.length, 2);
+  assert.deepEqual(await coach.addSourceGlosses(result), result);
+  assert.equal(calls, 1);
+});
+
+test('rejects incomplete source hovers so the UI can retry instead of silently leaving words untranslated', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ output_text: JSON.stringify({ examples: [] }) }) }));
+  await assert.rejects(createCoach({ apiKey: 'test' }).addSourceGlosses([{ text: 'मेरे हमसफ़र' }]), /missing or malformed/);
+});
+
 test('detects empty cached sentence analysis without rejecting explained vocalizations or music markers', () => {
   const sources = [
     { index: 0, text: 'तू पास है, मेरे पास है ऐसे' },

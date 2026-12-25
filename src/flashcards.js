@@ -111,6 +111,7 @@ function sanitizeContext(context = {}) {
   return {
     text: clean(context.text),
     translation: clean(context.translation),
+    wordGlosses: sanitizeWordGlosses(context.wordGlosses),
     songTitle: clean(context.songTitle),
     artist: clean(context.artist),
     album: clean(context.album),
@@ -135,6 +136,7 @@ function dedupeContexts(contexts = []) {
     unique.set(key, {
       ...existing,
       translation: existing.translation || context.translation,
+      wordGlosses: [...new Map([...existing.wordGlosses, ...context.wordGlosses].map((gloss) => [normalizeWord(gloss.word), gloss])).values()],
       album: existing.album || context.album,
       spotifyUrl: existing.spotifyUrl || context.spotifyUrl,
       timeMs: existing.timeMs ?? context.timeMs,
@@ -227,6 +229,19 @@ async function updateVocabularyUsage(filePath, id, usage) {
   return { card, cards: store.cards };
 }
 
+async function updateSourceGlosses(filePath, id, contexts) {
+  const store = await readFlashcards(filePath);
+  const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
+  if (!card) throw new Error('Vocabulary not found.');
+  const additions = new Map(contexts.map((context) => [contextKey(context), context]));
+  card.contexts = dedupeContexts(card.contexts).map((context) => {
+    const addition = additions.get(contextKey(context));
+    return addition ? { ...context, wordGlosses: sanitizeWordGlosses(addition.wordGlosses, card.language) } : context;
+  });
+  await writeFlashcards(filePath, store);
+  return { card, cards: store.cards };
+}
+
 async function acknowledgeVocabularyUsage(filePath, id, acknowledged) {
   const store = await consolidateFlashcards(filePath);
   const card = store.cards.find((item) => item.id === id || item.mergedIds?.includes(id));
@@ -236,4 +251,4 @@ async function acknowledgeVocabularyUsage(filePath, id, acknowledged) {
   return { card, cards: store.cards };
 }
 
-module.exports = { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, sanitizeExamples, sanitizeWordGlosses, normalizeRomanization, dedupeContexts, sameVocabulary, mergeDuplicateCards, consolidateFlashcards, updateVocabularyUsage, acknowledgeVocabularyUsage };
+module.exports = { flashcardId, readFlashcards, upsertFlashcard, deleteFlashcard, reviewFlashcard, sanitizeExamples, sanitizeWordGlosses, normalizeRomanization, dedupeContexts, sameVocabulary, mergeDuplicateCards, consolidateFlashcards, updateVocabularyUsage, acknowledgeVocabularyUsage, updateSourceGlosses };
